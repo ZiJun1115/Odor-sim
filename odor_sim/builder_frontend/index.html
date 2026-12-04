@@ -75,8 +75,8 @@ const ICON = n => ICONS[n] || ("/app/static/icons/" + n + ".svg");
 const M_PER_PX = 0.005;   // 20 px = 10 cm
 const KINDS = {
   source:      { name: "气源（流量控制器）", icon: "source", h: 56, ports: ["out"], params: { flow_lpm: 1.0 } },
-  valve:       { name: "二通电磁阀", icon: "valve", h: 54, ports: ["in", "out"], params: { normally: "closed" } },
-  valve3:      { name: "三通电磁阀", icon: "valve3", h: 62, ports: ["in", "nc", "no"], params: {} },
+  valve:       { name: "二通电磁阀", icon: "valve", h: 54, ports: ["in", "out"], params: { normally: "closed", t_on_ms: 0, t_off_ms: 0 } },
+  valve3:      { name: "三通电磁阀", icon: "valve3", h: 62, ports: ["in", "nc", "no"], params: { t_on_ms: 0, t_off_ms: 0 } },
   bottle:      { name: "气味瓶", icon: "bottle", h: 80, ports: ["in", "out"], params: { head_ml: 20, k_evap: 5, c_init: 1 } },
   junction:    { name: "三通接头", icon: "junction", h: 36, ports: ["in", "out"], params: {} },
   dead_volume: { name: "接头（死体积）", icon: "dead_volume", h: 34, ports: ["in", "out"], params: { volume_ml: 0.5 } },
@@ -86,6 +86,7 @@ const KINDS = {
 const PARAM_UI = {
   flow_lpm: ["流量 L/min", 0.1], head_ml: ["顶空体积 mL", 1], k_evap: ["蒸发补充系数 1/s", 0.5],
   c_init: ["开阀前瓶内浓度（相对饱和）", 0.05], volume_ml: ["死体积 mL", 0.1],
+  t_on_ms: ["动作时刻：开阀命令后 ms", 5], t_off_ms: ["复位时刻 ms（≤ 动作时刻 = 不复位）", 5],
 };
 const DIAMS = [[0.8, "0.8 mm（1/16 英寸管）"], [1.6, "1.6 mm（1/8 英寸管）"], [3.2, "3.2 mm"], [4.0, "4.0 mm（1/4 英寸管）"]];
 const PORT_TXT = { nc: "开阀后通", no: "开阀前通" };
@@ -167,7 +168,9 @@ function tubeLength(t, pathEl) {
 function nodeSub(n) {
   const p = n.params, k = kindOf(n);
   if (k === "source") return `${p.flow_lpm} L/min`;
-  if (k === "valve") return p.normally === "closed" ? "常闭（开阀后通）" : "常开（开阀前通）";
+  const tm = (p.t_off_ms || 0) > (p.t_on_ms || 0) ? `${p.t_on_ms || 0}→${p.t_off_ms} ms` : `${p.t_on_ms || 0} ms 起`;
+  if (k === "valve") return (p.normally === "closed" ? "常闭 " : "常开 ") + tm;
+  if (k === "valve3") return "动作 " + tm;
   if (k === "bottle") return `${p.head_ml} mL`;
   if (k === "dead_volume") return `${p.volume_ml} mL`;
   return "";
@@ -286,7 +289,8 @@ function inspector() {
       if (k === "normally") h += `<label>阀门类型</label><select id="f_${k}"><option value="closed" ${v === "closed" ? "selected" : ""}>常闭（开阀命令后打开）</option><option value="open" ${v === "open" ? "selected" : ""}>常开（开阀命令后关闭）</option></select>`;
       else if (PARAM_UI[k]) h += `<label>${PARAM_UI[k][0]}</label><input id="f_${k}" type="number" step="${PARAM_UI[k][1]}" min="0" value="${v}">`;
     }
-    if (kindOf(n) === "valve3") h += `<div class="hint" style="margin-top:8px">左边进气；“开阀后通”口在开阀命令后导通，“开阀前通”口在开阀前导通（常接旁路或排空）。</div>`;
+    if (kindOf(n) === "valve3") h += `<div class="hint" style="margin-top:8px">左边进气；动作后“开阀后通”口导通，动作前/复位后“开阀前通”口导通（接空白旁路可保持鼻子处流量不变）。</div>`;
+    if (kindOf(n).startsWith("valve")) h += `<div class="hint" style="margin-top:6px">时间从开阀命令（吸气触发）算起，再加上全局阀门延迟。例：气味 A 阀 0→250 ms，气味 B 阀 60→310 ms，即一次吸气内 A、B 相隔 60 ms。</div>`;
     box.innerHTML = h;
     document.getElementById("f_name").onchange = e => {
       const nv = e.target.value.trim();

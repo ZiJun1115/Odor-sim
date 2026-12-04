@@ -13,11 +13,14 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 import streamlit as st
 
 from odor_sim.builder import layout_to_device, quick_estimate
-from odor_sim.device import DeviceError, simulate_device, tube_summary
+from odor_sim.breathing import BreathParams, detect_events, generate_breathing
+from odor_sim.device import DeviceError, tube_summary
+from odor_sim.schedule import nose_outlet, precision_mc, simulate_schedule
 from odor_sim.odorants import load_odorants
 from odor_sim.simulate import TrialSetup
 from odor_sim.transport import arrival_time
@@ -34,6 +37,8 @@ def template(kind: str) -> dict:
     """模板布局。管长用默认配置并固定；器材之间的短接视为直接相连（长度 0）。"""
     if kind == "空白":
         return {"nodes": [], "tubes": []}
+    if kind.startswith("吸气内双气味"):
+        return two_odor_template()
     p = TrialSetup.from_default_config().delivery
 
     def n(id_, kind_, x, y, **params):
@@ -55,14 +60,40 @@ def template(kind: str) -> dict:
     tubes = [t("管-恒定", "气源-恒定", "汇合"), t("管-接头", "汇合", "接头"),
              t("主管路", "接头", "鼻导管", p.down_length, p.down_diameter * 1e3)]
     if kind.startswith("拓扑 1"):
-        nodes += [n("三通阀", "valve3", 250, 200), n("气味瓶", "bottle", 420, 140, **bottle)]
+        nodes += [n("三通阀", "valve3", 250, 200, t_on_ms=0.0, t_off_ms=0.0), n("气味瓶", "bottle", 420, 140, **bottle)]
         tubes += [t("管-阀", "气源-气味", "三通阀"), t("管-瓶", "三通阀", "气味瓶", ap="nc"),
                   t("瓶后管", "气味瓶", "汇合", p.pre_length, pre_d), t("旁路", "三通阀", "汇合", ap="no")]
     else:
-        nodes += [n("气味瓶", "bottle", 230, 200, **bottle), n("三通阀", "valve3", 400, 200),
+        nodes += [n("气味瓶", "bottle", 230, 200, **bottle), n("三通阀", "valve3", 400, 200, t_on_ms=0.0, t_off_ms=0.0),
                   n("排空", "exhaust", 560, 120)]
         tubes += [t("管-瓶", "气源-气味", "气味瓶"), t("管-阀", "气味瓶", "三通阀"),
                   t("瓶后管", "三通阀", "汇合", p.pre_length, pre_d, ap="nc"), t("排空管", "三通阀", "排空", ap="no")]
+    return {"nodes": nodes, "tubes": tubes}
+
+
+def two_odor_template() -> dict:
+    """一次吸气内先后送两种气味（参考 Wu et al. 2024 的实验思路；论文正文未读到，管长/流量为估计值）。
+    每种气味一条通道：MFC → 三通阀（动作后 → 气味瓶 → 瓶后管；动作前 → 空白旁路）→ 汇合，
+    加恒定载气；阀 A 0→250 ms，阀 B 60→310 ms。旁路与瓶后管同长，切换时鼻子处流量不变。"""
+    def n(id_, kind_, x, y, **params):
+        t = "outlet" if kind_ in ("nose", "exhaust") else kind_
+        if t == "outlet":
+            params = {"kind": kind_}
+        return {"id": id_, "type": t, "kind": kind_, "x": x, "y": y, "params": params}
+
+    def t(id_, a, b, L=0.0, d=1.6, ap="out", bp="in"):
+        return {"id": id_, "from": a, "fromPort": ap, "to": b, "toPort": bp,
+                "length_m": L, "diameter_mm": d, "fixed": True}
+
+    nodes = [n("载气", "source", 90, 340, flow_lpm=1.0), n("汇合", "junction", 620, 260),
+             n("接头", "dead_volume", 700, 260, volume_ml=0.2), n("鼻导管", "nose", 900, 260)]
+    tubes = [t("载气管", "载气", "汇合"), t("管-接头", "汇合", "接头"), t("主管路", "接头", "鼻导管", 0.5, 1.6)]
+    for ch, y, on, off in (("A", 120, 0.0, 250.0), ("B", 470, 60.0, 310.0)):
+        nodes += [n(f"气源{ch}", "source", 90, y, flow_lpm=0.5),
+                  n(f"阀{ch}", "valve3", 240, y, t_on_ms=on, t_off_ms=off),
+                  n(f"气味{ch}", "bottle", 420, y - 50, head_ml=10.0, k_evap=5.0, c_init=1.0)]
+        tubes += [t(f"进{ch}", f"气源{ch}", f"阀{ch}"), t(f"瓶管{ch}", f"阀{ch}", f"气味{ch}", ap="nc"),
+                  t(f"瓶后{ch}", f"气味{ch}", "汇合", 0.3), t(f"旁路{ch}", f"阀{ch}", "汇合", 0.3, ap="no")]
     return {"nodes": nodes, "tubes": tubes}
 
 
@@ -73,7 +104,7 @@ if "init" not in ss:
 
 st.title("装置搭建")
 c1, c2, c3, c4, c5 = st.columns([2.2, 1, 1.4, 1.2, 1.2])
-tpl = c1.selectbox("模板", ["拓扑 1（三通阀在瓶前）", "拓扑 2（三通阀在瓶后，持续吹扫）", "空白"])
+tpl = c1.selectbox("模板", ["拓扑 1（三通阀在瓶前）", "拓扑 2（三通阀在瓶后，持续吹扫）", "吸气内双气味顺序（Wu 2024 类实验）", "空白"])
 if c2.button("载入模板"):
     ss.init, ss.init_version = template(tpl), ss.init_version + 1
     ss.layout = ss.est = ss.precise = None
@@ -90,6 +121,7 @@ if val and val.get("nonce") != ss.last_nonce:
     ss.last_nonce = val["nonce"]
     ss.layout = val["layout"]
     ss.precise = None
+    ss.mc = None
     try:
         ss.est = quick_estimate(layout_to_device(ss.layout), valve_delay=valve_ms / 1000)
     except DeviceError as e:
@@ -120,45 +152,104 @@ else:
     st.download_button("导出装置 JSON（上次计算时的设计）", json.dumps(ss.layout, ensure_ascii=False, indent=1),
                        file_name="device_layout.json", mime="application/json")
 
+    st.divider()
+    st.subheader("精确计算：阀门时间表 + 吸气触发（模型 D）")
+    with st.expander("吸气与触发设置", expanded=False):
+        b1, b2, b3, b4, b5 = st.columns(5)
+        period = b1.number_input("呼吸周期 s", value=4.0, min_value=1.0, step=0.5)
+        inh_frac = b2.number_input("吸气占比", value=0.4, min_value=0.1, max_value=0.9, step=0.05)
+        thr = b3.number_input("检测阈值（相对峰值）", value=0.10, min_value=0.01, max_value=0.9, step=0.01)
+        deb = b4.number_input("去抖 ms", value=20.0, min_value=0.0, step=5.0)
+        sdel = b5.number_input("传感器延迟 ms", value=20.0, min_value=0.0, step=5.0)
+    bp = BreathParams(period=period, cv=0.0, inhale_frac=inh_frac, noise=0.0, threshold=thr,
+                      debounce=deb / 1000, sensor_delay=sdel / 1000)
+    st.caption("触发方式：检测到吸气起点就发开阀命令（吸气触发）。各阀的动作时刻在画布上点阀门设置。")
+
     if st.button("精确计算（模型 D，完整浓度曲线）", type="primary"):
         D_m = float(ODORANTS[od_key]["D_m"]["value"])
         try:
             with st.spinner("模型 D 计算中，每根新管子第一次需要几秒…"):
                 dev = layout_to_device(ss.layout)
-                ss.precise = (dev, simulate_device(dev, t_end=t_end_ms / 1000, valve_delay=valve_ms / 1000, D_m=D_m))
+                res = simulate_schedule(dev, t_end=t_end_ms / 1000, valve_delay=valve_ms / 1000, D_m=D_m)
+                br = generate_breathing(bp, 2, 5e-4, np.random.default_rng(0))
+                ev = detect_events(br, bp, np.random.default_rng(0))
+                lag = float(ev.inhale[0] - br.inhale_onsets[0]) if len(ev.inhale) else 0.0
+                ss.precise = (dev, res, br, lag)
         except DeviceError as e:
             st.error(f"装置结构有问题：{e}")
 
     if ss.precise is not None:
-        dev, res = ss.precise
+        dev, res, br, lag = ss.precise
         for w in res.warnings:
             st.warning(w)
-        noses = [k for k, n in dev.nodes.items() if n.type == "outlet"]
+        nose = [k for k, n in dev.nodes.items() if n.type == "outlet" and n.params["kind"] == "nose"]
         left, right = st.columns([3, 2])
         with left:
-            shown = st.multiselect("看哪些位置的浓度（沿程浓度）", list(dev.nodes),
-                                   default=[k for k in noses if dev.nodes[k].params["kind"] == "nose"])
-            fig, ax = plt.subplots(figsize=(8, 3.6))
+            per_sp = st.checkbox("按气味分开显示", value=len(res.species) > 1)
+            shown = st.multiselect("看哪些位置的浓度（沿程浓度）", list(dev.nodes), default=nose)
+            fig, ax = plt.subplots(figsize=(8, 3.8))
+            tt = (res.t + lag) * 1e3   # 相对真实吸气起点
+            m = (br.t <= res.t[-1] + lag)
+            ax2 = ax.twinx()
+            ax2.fill_between(br.t[m] * 1e3, 0, np.clip(br.flow[m], 0, None), color="#93c5fd", alpha=0.25, label="吸气气流")
+            ax2.set_ylim(0, 3)
+            ax2.set_yticks([])
             for k in shown:
-                ax.plot(res.t * 1e3, res.node(k), label=k)
-            ax.axvline(valve_ms, color="k", ls=":", lw=1, label="阀门动作")
-            ax.set_xlabel("开阀命令后时间 ms")
+                for sp in (res.species if per_sp else [None]):
+                    ax.plot(tt, res.node(k, sp), label=f"{k}" + (f" · {sp}" if sp else ""))
+            ax.axvline(lag * 1e3, color="k", ls=":", lw=1, label="开阀命令（检测到吸气）")
+            ax.set_xlabel("相对吸气起点的时间 ms")
             ax.set_ylabel("浓度（相对饱和顶空）")
-            ax.legend(fontsize=8)
+            ax.legend(fontsize=8, loc="upper right")
             ax.grid(alpha=0.3)
             st.pyplot(fig)
+            st.caption(f"蓝色阴影 = 吸气。吸气检测滞后 {lag * 1e3:.1f} ms（阈值 + 去抖 + 传感器延迟）。")
         with right:
             rows = []
-            for k in noses:
-                c = res.node(k)
-                if c.max() <= 0:
-                    continue
-                t10, t50, t90 = (arrival_time(res.t, c / c.max(), lv) * 1e3 for lv in (0.1, 0.5, 0.9))
-                rows.append({"出口": k, "起始(10%) ms": t10, "t50 ms": t50, "上升 ms": t90 - t10, "峰值浓度": c.max()})
-            st.write("**精确时序**（相对本次峰值）")
-            st.dataframe(pd.DataFrame(rows).round(3), hide_index=True)
-            st.write("**管子**（开阀后）")
-            st.dataframe(pd.DataFrame(tube_summary(dev, res.flows_post)).round(2), hide_index=True)
+            for k in nose:
+                for sp in res.species:
+                    c = res.node(k, sp)
+                    if c.max() <= 0:
+                        continue
+                    t10, t50, t90 = (arrival_time(res.t, c / c.max(), lv) * 1e3 + lag * 1e3 for lv in (0.1, 0.5, 0.9))
+                    rows.append({"出口": k, "气味": sp, "起始(10%) ms": t10, "t50 ms": t50,
+                                 "上升 ms": t90 - t10, "峰值浓度": c.max()})
+            st.write("**鼻导管处时序**（相对真实吸气起点，各气味按自己的峰值归一化）")
+            df = pd.DataFrame(rows)
+            st.dataframe(df.round(2), hide_index=True)
+            if len(df) >= 2:
+                st.metric("送达间隔（第 2 种 − 第 1 种的 t50）", f"{df['t50 ms'].iloc[1] - df['t50 ms'].iloc[0]:.1f} ms")
+            st.write("**管子**（最后一段）")
+            st.dataframe(pd.DataFrame(tube_summary(dev, res.segments[-1])).round(2), hide_index=True)
+
+        st.subheader("时序精度（蒙特卡洛）")
+        m1, m2, m3, m4 = st.columns(4)
+        n_mc = m1.number_input("试次数", value=100, min_value=10, max_value=1000, step=50)
+        v_sig = m2.number_input("阀门抖动 σ ms", value=2.0, min_value=0.0, step=0.5)
+        b_noise = m3.number_input("呼吸传感器噪声（相对峰值）", value=0.02, min_value=0.0, step=0.01)
+        sp_sel = m4.multiselect("比较的两种气味（先、后）", res.species, default=res.species[:2])
+        if st.button("运行时序精度检查"):
+            D_m = float(ODORANTS[od_key]["D_m"]["value"])
+            with st.spinner("每个试次重新计算整套时变气路…"):
+                bp_mc = BreathParams(period=period, cv=0.0, inhale_frac=inh_frac, noise=b_noise, threshold=thr,
+                                     debounce=deb / 1000, sensor_delay=sdel / 1000)
+                ss.mc = precision_mc(dev, int(n_mc), v_sig / 1000, valve_ms / 1000, D_m, t_end_ms / 1000,
+                                     tuple(sp_sel), breath=bp_mc, seed=0)
+        if ss.get("mc") is not None:
+            mc = ss.mc[ss.mc["valid"]]
+            cols = [c for c in mc.columns if c.startswith("t50_") or c in ("soa_ms", "lag_ms")]
+            summ = mc[cols].agg(["mean", "std", "min", "max"]).T.round(2)
+            summ.index = [c.replace("t50_", "t50 ").replace("_ms", " ms").replace("soa ms", "送达间隔 ms")
+                          .replace("lag ms", "吸气检测滞后 ms") for c in summ.index]
+            st.dataframe(summ)
+            st.caption(f"有效试次 {len(mc)}/{len(ss.mc)}。标准差 = 时序精度（Wu et al. 2024 报告装置精度 18 ms）。"
+                       "随机来源：每个实物阀的动作抖动、呼吸传感器噪声导致的检测时刻变化；流量波动暂未计入。")
+            if "soa_ms" in mc:
+                fig, ax = plt.subplots(figsize=(6, 2.6))
+                ax.hist(mc["soa_ms"], bins=25, color="#ec4899", alpha=0.8)
+                ax.set_xlabel("鼻导管处送达间隔 ms")
+                ax.set_ylabel("试次")
+                st.pyplot(fig)
 
 with st.expander("导入装置 JSON"):
     up = st.file_uploader("选择文件", type="json")

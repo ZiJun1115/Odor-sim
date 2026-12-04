@@ -43,8 +43,9 @@ def layout_to_device(layout: dict) -> Device:
         pos = (n.get("x", 0), n.get("y", 0))
         if t == "valve3":
             dev.add(nid, "junction", pos)
-            dev.add(f"{nid}·开阀后通", "valve", pos, normally="closed")
-            dev.add(f"{nid}·开阀前通", "valve", pos, normally="open")
+            timing = {k: prm[k] for k in ("t_on_ms", "t_off_ms") if k in prm}   # 两个口同一个实物阀，同时动作
+            dev.add(f"{nid}·开阀后通", "valve", pos, normally="closed", **timing)
+            dev.add(f"{nid}·开阀前通", "valve", pos, normally="open", **timing)
             dev.connect(nid, f"{nid}·开阀后通")
             dev.connect(nid, f"{nid}·开阀前通")
         else:

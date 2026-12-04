@@ -138,10 +138,15 @@ class Flows:
     pressure: dict      # 元件 id → 压力 Pa（相对大气）
 
 
-def solve_flows(dev: Device, switched: bool) -> Flows:
-    """解管网：switched=False 为开阀命令前，True 为开阀后。"""
-    open_ids = [k for k, n in dev.nodes.items()
-                if not (n.type == "valve" and not valve_is_open(n, switched))]
+def solve_flows(dev: Device, switched: bool = False, open_map: dict | None = None) -> Flows:
+    """解管网：switched=False 为开阀命令前，True 为开阀后。
+    open_map（阀门 id → 是否打开）给出时覆盖 switched，用于阀门时间表（M8）。"""
+    def is_open(k, n):
+        if open_map is not None and k in open_map:
+            return open_map[k]
+        return valve_is_open(n, switched)
+
+    open_ids = [k for k, n in dev.nodes.items() if not (n.type == "valve" and not is_open(k, n))]
     open_set = set(open_ids)
     adj = {k: set() for k in open_ids}
     for a, b in dev.edges:
