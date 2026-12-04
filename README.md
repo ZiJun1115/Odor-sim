@@ -10,7 +10,7 @@
 ```powershell
 cd C:\ZI\odor_sim
 python -m venv --system-site-packages .venv
-.venv\Scripts\python -m pip install numpy scipy pandas matplotlib pyyaml streamlit streamlit-flow-component pytest
+.venv\Scripts\python -m pip install numpy scipy pandas matplotlib pyyaml streamlit pytest
 ```
 
 启动界面（浏览器打开 http://localhost:8501）：
@@ -19,7 +19,7 @@ python -m venv --system-site-packages .venv
 .venv\Scripts\streamlit run app.py
 ```
 
-运行全部测试（67 项，约 5 分钟）：
+运行全部测试（76 项，约 6 分钟）：
 
 ```powershell
 .venv\Scripts\python -m pytest
@@ -37,12 +37,14 @@ python -m venv --system-site-packages .venv
 
 ## 自定义装置（装置搭建页）
 
-界面左上角切到"装置搭建"页：在画布上拖拽元件（气源、阀门、气味瓶、管子、死体积、三通、出口）、连线，单击元件改参数，然后"运行仿真"。
-- 流量自动分配：管子按泊肃叶定律 R = 128μL/(πd⁴)，气源为定流量，出口为大气压，像电路一样解出各段流量（并联支路按管阻分流）。
-- 三通阀 = 一个常闭阀 + 一个常开阀；可以有多个气味瓶，每个瓶子算一种气味。
-- 可以看任意元件的浓度曲线（沿程浓度），并导出/导入装置 JSON。
-- 用它重新搭出原来的拓扑 1/2，结果与原程序相差 0.47% / 0.19%。
-- 目前简化：所有阀同时动作；流量瞬间切换（不模拟 τ_flow 爬升）；只模拟一次开阀。详细物理指标后续再加。
+界面左侧切到"装置搭建"页：
+- **左边器材栏**：气源（流量控制器）、二通/三通电磁阀、气味瓶、三通接头、接头（死体积）、鼻导管、排空。拖进画布，显示为实物样式；气味瓶大小随顶空体积变化。
+- **接管子**：从一个器材的小圆点拖到另一个器材的小圆点。管长默认 = 画出来的长度（1 格 = 10 cm），拖动器材时跟着变；点管子可改内径（常用规格）或勾选"固定长度"直接输入。长度 0 = 直接相连。
+- **三通阀**：左边进气；"开阀后通"口在开阀命令后导通，"开阀前通"口在开阀前导通（接旁路或排空）。
+- **设计时不计算**。点画布上的"计算"：快速估算（毫秒级）——每根管子的流量、流向（条纹流动方向）、停留时间，粉色 = 带气味，蓝色 = 干净空气，灰色 = 没有气流；鼻导管旁显示平均/最早到达时间和浓度。可切换"开阀前/开阀后"。
+- 再点"精确计算"：模型 D 完整浓度曲线、10%/t50/上升时间、沿程浓度。
+- 流量由泊肃叶管阻自动分配（并联支路按管阻分流）。用它搭出原来的拓扑 1/2，结果与原程序相差 < 0.5%。
+- 目前简化：所有阀同时动作；流量瞬间切换（不模拟 τ_flow 爬升）；只模拟一次开阀。
 
 ## 目录
 
@@ -59,7 +61,9 @@ odor_sim/metrics.py     指标
 odor_sim/sweep.py       参数扫描（流量 × 管长）
 odor_sim/calibrate.py   PID 实测 CSV 导入与参数拟合
 app.py                  Streamlit 界面（主页）
-pages/1_装置搭建.py     拖拽搭建装置页
+pages/1_装置搭建.py     装置搭建页
+odor_sim/builder_frontend/ 拖拽画布（HTML/SVG/JS）
+odor_sim/builder.py     画布布局 → 装置；快速估算
 odor_sim/device.py      自定义装置：管网流量 + 各元件浓度
 static/icons/           元件图标（SVG）
 tests/                  pytest（按里程碑 M1–M6 分文件）
