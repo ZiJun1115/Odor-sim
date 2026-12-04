@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 40" width="64" height="40">
+  <!-- 接头：两端管接头 + 中间腔体（死体积） -->
+  <rect x="2" y="15" width="14" height="10" fill="#c4b5fd" stroke="#5b21b6"/>
+  <rect x="48" y="15" width="14" height="10" fill="#c4b5fd" stroke="#5b21b6"/>
+  <polygon points="16,8 22,4 42,4 48,8 48,32 42,36 22,36 16,32" fill="#ddd6fe" stroke="#5b21b6" stroke-width="2"/>
+  <rect x="24" y="14" width="16" height="12" rx="3" fill="#ffffff" stroke="#7c3aed" stroke-dasharray="2 2"/>
+</svg>

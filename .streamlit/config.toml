@@ -1,0 +1,3 @@
+[server]
+# 让元件图标（static/icons/*.svg）可以通过 /app/static/... 访问
+enableStaticServing = true

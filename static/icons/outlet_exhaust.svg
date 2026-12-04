@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- 排空：通向室外/通风橱 -->
+  <rect x="2" y="27" width="26" height="10" fill="#94a3b8" stroke="#475569"/>
+  <path d="M30 32 h10 M36 26 l8 6 l-8 6" stroke="#475569" stroke-width="3" fill="none"/>
+  <path d="M48 18 q6 6 0 14 q-6 8 0 14 M56 20 q5 6 0 12 q-5 7 0 12" stroke="#cbd5e1" stroke-width="2" fill="none"/>
+</svg>

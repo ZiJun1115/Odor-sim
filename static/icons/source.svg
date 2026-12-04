@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- 气源：流量控制器（MFC）方盒 + 显示屏 + 出气口 -->
+  <rect x="6" y="14" width="44" height="38" rx="4" fill="#dbeafe" stroke="#1e40af" stroke-width="2"/>
+  <rect x="12" y="20" width="24" height="12" rx="1" fill="#0f172a"/>
+  <text x="24" y="29.5" font-family="monospace" font-size="8" fill="#22d3ee" text-anchor="middle">1.00</text>
+  <circle cx="16" cy="43" r="3" fill="#1e40af"/><circle cx="26" cy="43" r="3" fill="#1e40af"/>
+  <rect x="50" y="29" width="12" height="8" fill="#94a3b8" stroke="#475569"/>
+  <path d="M40 20 v24" stroke="#93c5fd" stroke-width="2"/>
+</svg>

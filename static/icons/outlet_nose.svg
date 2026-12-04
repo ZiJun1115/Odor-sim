@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- 鼻导管：鼻子侧面 + 导管 -->
+  <path d="M30 6 C30 20 44 34 46 42 C47 47 42 49 38 48 C36 52 30 52 28 48" fill="#fde7d6" stroke="#9a3412" stroke-width="2"/>
+  <path d="M2 50 C14 50 20 46 30 46" stroke="#16a34a" stroke-width="4" fill="none" stroke-linecap="round"/>
+  <path d="M38 54 q6 4 12 0 M40 58 q6 4 12 0" stroke="#86efac" stroke-width="2" fill="none"/>
+</svg>
