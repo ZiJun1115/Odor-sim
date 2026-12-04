@@ -81,11 +81,41 @@ def to_flow_state(dev: Device, edge_labels: dict | None = None) -> StreamlitFlow
                    "width": "auto", "height": "auto"}))
     edges = []
     for a, b in dev.edges:
+        v = (edge_labels or {}).get((a, b), {})
+        src, dst = (b, a) if v.get("reverse") else (a, b)   # 按实际流向画（箭头和流动动画方向）
         edges.append(StreamlitFlowEdge(
-            f"{a}->{b}", a, b, edge_type="smoothstep", deletable=True,
-            marker_end={"type": "arrowclosed"},
-            label=(edge_labels or {}).get((a, b), ""), label_show_bg=True))
+            f"{a}->{b}", src, dst, edge_type="smoothstep", deletable=True,
+            marker_end={"type": "arrowclosed", "color": v.get("color", "#888")},
+            animated=v.get("animated", False), style=v.get("style", {}),
+            label=v.get("label", ""), label_show_bg=True))
     return StreamlitFlowState(nodes, edges)
+
+
+def flow_view(dev: Device, res, after: bool) -> dict:
+    """根据仿真结果生成连线的显示方式：
+    有气流的连线按实际流向流动（动画），线宽随流量变化；
+    带气味的气流为粉色，干净空气为蓝色，没有气流为灰色虚线。"""
+    f = res.flows_post if after else res.flows_pre
+    idx = -1 if after else 0
+    q_max = max(f.edge_flow.values(), default=1.0)
+    view = {}
+    for a, b in dev.edges:
+        if (a, b) in f.edge_flow:
+            up, q, rev = a, f.edge_flow[(a, b)], False
+        elif (b, a) in f.edge_flow:
+            up, q, rev = b, f.edge_flow[(b, a)], True
+        else:
+            view[(a, b)] = {"style": {"stroke": "#9ca3af", "strokeDasharray": "4 4"},
+                            "color": "#9ca3af", "label": "无气流"}
+            continue
+        c = float(res.node(up)[idx])
+        color = "#ec4899" if c > 1e-3 else "#3b82f6"
+        view[(a, b)] = {
+            "reverse": rev, "animated": True, "color": color,
+            "style": {"stroke": color, "strokeWidth": 1.5 + 4.5 * q / q_max},
+            "label": f"{q * 60000:.2f} L/min" + (f" · 气味 {c:.2f}" if c > 1e-3 else ""),
+        }
+    return view
 
 
 def sync_from_canvas(dev: Device, state: StreamlitFlowState) -> None:
@@ -99,8 +129,12 @@ def sync_from_canvas(dev: Device, state: StreamlitFlowState) -> None:
             dev.nodes[n.id].pos = (n.position["x"], n.position["y"])
     dev.edges = []
     for e in state.edges:
-        if e.source in dev.nodes and e.target in dev.nodes:
-            dev.connect(e.source, e.target)
+        # 程序画的连线 id 为 "上游->下游"（画图方向）；显示时可能按流向反画，所以以 id 为准
+        a, sep, b = e.id.partition("->")
+        if not (sep and a in dev.nodes and b in dev.nodes):
+            a, b = e.source, e.target
+        if a in dev.nodes and b in dev.nodes:
+            dev.connect(a, b)
 
 
 def refresh(edge_labels: dict | None = None) -> None:
@@ -156,6 +190,18 @@ with c3:
             refresh()
             st.rerun()
 
+_res = st.session_state.get("result")
+if _res is not None and set(_res.conc) == set(dev.nodes):
+    v1, v2 = st.columns([2, 3])
+    choice = v1.radio("画布显示气体流向", ["开阀后", "开阀前"], horizontal=True,
+                      index=0 if st.session_state.get("view_after", True) else 1)
+    v2.caption("线条流动方向 = 气体实际流向；线越粗流量越大。"
+               "粉色 = 带气味的气流（数字为开阀前 / 仿真结束时的浓度，相对饱和顶空），蓝色 = 干净空气，灰色虚线 = 没有气流。")
+    if (choice == "开阀后") != st.session_state.get("view_after", True):
+        st.session_state.view_after = choice == "开阀后"
+        refresh(flow_view(dev, _res, after=st.session_state.view_after))
+        st.rerun()
+
 canvas_col, edit_col = st.columns([3, 1])
 with canvas_col:
     ours = st.session_state.flow
@@ -209,11 +255,8 @@ if r4.button("运行仿真", type="primary"):
         with st.spinner("计算中（模型 D，每根管子第一次计算较慢）…"):
             res = simulate_device(dev, t_end=t_end_ms / 1000, valve_delay=valve_ms / 1000, D_m=D_m)
         st.session_state.result = res
-        labels = {e: f"{q * 60000:.2f} L/min" for e, q in res.flows_post.edge_flow.items()}
-        # 画图方向与流向相反的连线也标上
-        labels.update({(b, a): f"←{q * 60000:.2f} L/min" for (a, b), q in res.flows_post.edge_flow.items()
-                       if (a, b) not in dev.edges})
-        refresh(labels)
+        st.session_state.view_after = True
+        refresh(flow_view(dev, res, after=True))
         st.rerun()
     except DeviceError as e:
         st.session_state.result = None
