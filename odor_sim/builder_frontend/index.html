@@ -70,7 +70,8 @@ function send(type, data) { window.parent.postMessage(Object.assign({ isStreamli
 const setValue = v => send("streamlit:setComponentValue", { value: v, dataType: "json" });
 
 // ---------------------------------------------------------------- 器材定义
-const ICON = n => "/app/static/icons/" + n + ".svg";
+let ICONS = {};   // 由 Python 传入（data URI），不依赖静态文件服务
+const ICON = n => ICONS[n] || ("/app/static/icons/" + n + ".svg");
 const M_PER_PX = 0.005;   // 20 px = 10 cm
 const KINDS = {
   source:      { name: "气源（流量控制器）", icon: "source", h: 56, ports: ["out"], params: { flow_lpm: 1.0 } },
@@ -126,6 +127,8 @@ function changed() { analysisStale = true; draw(); inspector(); }
 
 // ---------------------------------------------------------------- 器材栏
 const pal = document.getElementById("palette");
+function buildPalette() {
+pal.innerHTML = "<h4>器材（拖进画布）</h4>";
 for (const [k, d] of Object.entries(KINDS)) {
   const el = document.createElement("div");
   el.className = "item"; el.draggable = true;
@@ -133,6 +136,8 @@ for (const [k, d] of Object.entries(KINDS)) {
   el.addEventListener("dragstart", e => e.dataTransfer.setData("text/plain", k));
   pal.appendChild(el);
 }
+}
+buildPalette();
 const svg = document.getElementById("cv");
 svg.addEventListener("dragover", e => e.preventDefault());
 svg.addEventListener("drop", e => {
@@ -331,6 +336,7 @@ window.addEventListener("message", ev => {
   const d = ev.data;
   if (!d || d.type !== "streamlit:render") return;
   const a = d.args || {};
+  if (a.icons && Object.keys(ICONS).length === 0) { ICONS = a.icons; buildPalette(); }
   if (a.init_version !== loadedVersion) {
     loadedVersion = a.init_version;
     S = JSON.parse(JSON.stringify(a.init || { nodes: [], tubes: [] }));
