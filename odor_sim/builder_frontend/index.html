@@ -75,13 +75,20 @@ const ICON = n => ICONS[n] || ("/app/static/icons/" + n + ".svg");
 const M_PER_PX = 0.005;   // 20 px = 10 cm
 const KINDS = {
   source:      { name: "气源（流量控制器）", icon: "source", h: 56, ports: ["out"], params: { flow_lpm: 1.0 } },
-  valve:       { name: "二通电磁阀", icon: "valve", h: 54, ports: ["in", "out"], params: { normally: "closed", t_on_ms: 0, t_off_ms: 0 } },
-  valve3:      { name: "三通电磁阀", icon: "valve3", h: 62, ports: ["in", "nc", "no"], params: { t_on_ms: 0, t_off_ms: 0 } },
+  valve:       { name: "二通电磁阀", icon: "valve", h: 54, ports: ["in", "out", "sig"], params: { normally: "closed", t_on_ms: 0, t_off_ms: 0 } },
+  valve3:      { name: "三通电磁阀", icon: "valve3", h: 62, ports: ["in", "nc", "no", "sig"], params: { t_on_ms: 0, t_off_ms: 0 } },
   bottle:      { name: "气味瓶", icon: "bottle", h: 80, ports: ["in", "out"], params: { head_ml: 20, k_evap: 5, c_init: 1 } },
   junction:    { name: "三通接头", icon: "junction", h: 36, ports: ["in", "out"], params: {} },
   dead_volume: { name: "接头（死体积）", icon: "dead_volume", h: 34, ports: ["in", "out"], params: { volume_ml: 0.5 } },
-  nose:        { name: "鼻导管", icon: "outlet_nose", h: 56, ports: ["in"], type: "outlet", params: { kind: "nose" } },
+  nose:        { name: "鼻导管", icon: "outlet_nose", h: 56, ports: ["in", "sig"], type: "outlet", params: { kind: "nose" } },
   exhaust:     { name: "排空", icon: "outlet_exhaust", h: 44, ports: ["in"], type: "outlet", params: { kind: "exhaust" } },
+  // 控制与信号器材（只用于展示和 3D 动画，不参与气流计算）；顶部紫色圆点 = 信号口
+  sensor:      { name: "差压传感器（测呼吸）", icon: "sensor", h: 46, ports: ["sig"], signal: true, params: {} },
+  mcu:         { name: "单片机（定时开阀、发 TTL）", icon: "mcu", h: 46, ports: ["sig"], signal: true, params: {} },
+  driver:      { name: "阀门驱动电路", icon: "driver", h: 42, ports: ["sig"], signal: true, params: {} },
+  rpi:         { name: "树莓派（预测模型）", icon: "rpi", h: 46, ports: ["sig"], signal: true, params: {} },
+  eprime:      { name: "E-Prime 电脑", icon: "eprime", h: 50, ports: ["sig"], signal: true, params: {} },
+  eeg:         { name: "EEG + fNIRS", icon: "eeg", h: 48, ports: ["sig"], signal: true, params: {} },
 };
 const PARAM_UI = {
   flow_lpm: ["流量 L/min", 0.1], head_ml: ["顶空体积 mL", 1], k_evap: ["蒸发补充系数 1/s", 0.5],
@@ -109,12 +116,14 @@ function portPos(n, p) {
   if (p === "out") return [n.x + w / 2 + 6, n.y];
   if (p === "nc") return [n.x + w / 2 + 6, n.y - h * 0.15];
   if (p === "no") return [n.x + w / 2 + 6, n.y + h * 0.2];
+  if (p === "sig") return [n.x, n.y - h / 2 - 6];
 }
 function tubePath(t) {
   const a = S.nodes.find(n => n.id === t.from), b = S.nodes.find(n => n.id === t.to);
   if (!a || !b) return null;
   const [x1, y1] = portPos(a, t.fromPort), [x2, y2] = portPos(b, t.toPort);
   const dx = Math.max(30, Math.abs(x2 - x1) / 2);
+  if (t.signal) { const my = Math.min(y1, y2) - 40; return `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}`; }
   const s1 = t.fromPort === "in" ? -1 : 1, s2 = t.toPort === "in" ? -1 : 1;
   return `M${x1},${y1} C${x1 + s1 * dx},${y1} ${x2 + s2 * dx},${y2} ${x2},${y2}`;
 }
@@ -130,7 +139,9 @@ function changed() { analysisStale = true; draw(); inspector(); }
 const pal = document.getElementById("palette");
 function buildPalette() {
 pal.innerHTML = "<h4>器材（拖进画布）</h4>";
+let sigHead = false;
 for (const [k, d] of Object.entries(KINDS)) {
+  if (d.signal && !sigHead) { sigHead = true; const h = document.createElement("h4"); h.textContent = "控制与信号（只展示）"; h.style.marginTop = "10px"; pal.appendChild(h); }
   const el = document.createElement("div");
   el.className = "item"; el.draggable = true;
   el.innerHTML = `<img src="${ICON(d.icon)}"><span>${d.name}</span>`;
@@ -147,7 +158,7 @@ svg.addEventListener("drop", e => {
   if (!KINDS[k]) return;
   const r = svg.getBoundingClientRect();
   const d = KINDS[k];
-  const prefix = { source: "气源", valve: "阀", valve3: "三通阀", bottle: "气味瓶", junction: "三通", dead_volume: "接头", nose: "鼻导管", exhaust: "排空" }[k];
+  const prefix = { source: "气源", valve: "阀", valve3: "三通阀", bottle: "气味瓶", junction: "三通", dead_volume: "接头", nose: "鼻导管", exhaust: "排空", sensor: "传感器", mcu: "单片机", driver: "驱动", rpi: "树莓派", eprime: "E-Prime", eeg: "脑电" }[k];
   const n = { id: newId(prefix), type: d.type || k, kind: k, x: Math.round((e.clientX - r.left) / 10) * 10,
               y: Math.round((e.clientY - r.top) / 10) * 10, params: JSON.parse(JSON.stringify(d.params)) };
   S.nodes.push(n); sel = { kind: "node", id: n.id }; changed();
@@ -184,6 +195,13 @@ function draw() {
   for (const t of S.tubes) {
     const d = tubePath(t);
     if (!d) continue;
+    if (t.signal) {
+      const gs = el("g", { class: "tube" + (sel && sel.kind === "tube" && sel.id === t.id ? " sel" : "") }, gT);
+      el("path", { d, fill: "none", stroke: "#6a5fd8", "stroke-width": 2, "stroke-dasharray": "5 4" }, gs);
+      const hs = el("path", { d, class: "tube-hit" }, gs);
+      hs.addEventListener("pointerdown", e => { e.stopPropagation(); sel = { kind: "tube", id: t.id }; draw(); inspector(); });
+      continue;
+    }
     const g = el("g", { class: "tube" + (sel && sel.kind === "tube" && sel.id === t.id ? " sel" : "") }, gT);
     el("path", { d, class: "tube-out" }, g);
     const inner = el("path", { d, class: "tube-in" }, g);
@@ -218,6 +236,7 @@ function draw() {
     for (const p of def(n).ports) {
       const [px, py] = portPos(n, p);
       const c = el("circle", { cx: px, cy: py, r: 5.5, class: "port" }, g);
+      if (p === "sig") c.setAttribute("style", "fill:#6a5fd8;stroke:#fff");
       c.dataset.node = n.id; c.dataset.port = p;
       if (PORT_TXT[p]) { const pt = el("text", { x: px + 8, y: py + 3, class: "sub", "text-anchor": "start" }, g); pt.textContent = PORT_TXT[p]; }
       c.addEventListener("pointerdown", e => startTube(e, n, p));
@@ -261,6 +280,11 @@ function startTube(e, n, p) {
     const tgt = document.elementFromPoint(ev.clientX, ev.clientY);
     if (!tgt || !tgt.dataset || !tgt.dataset.node || tgt.dataset.node === n.id) { draw(); return; }
     let a = { node: n.id, port: p }, b = { node: tgt.dataset.node, port: tgt.dataset.port };
+    if ((a.port === "sig") !== (b.port === "sig")) { draw(); return; }   // 信号口只能连信号口
+    if (a.port === "sig") {
+      const t = { id: newId("信号线"), from: a.node, fromPort: "sig", to: b.node, toPort: "sig", signal: true, length_m: 0 };
+      S.tubes.push(t); sel = { kind: "tube", id: t.id }; changed(); return;
+    }
     if (a.port === "in" && b.port !== "in") [a, b] = [b, a];   // 统一从"出"画到"进"
     const t = { id: newId("管"), from: a.node, fromPort: a.port, to: b.node, toPort: b.port, diameter_mm: 3.2, length_m: 0, fixed: false };
     S.tubes.push(t); sel = { kind: "tube", id: t.id }; changed();
@@ -304,6 +328,7 @@ function inspector() {
     }
   } else {
     const t = S.tubes.find(x => x.id === sel.id); if (!t) { sel = null; return inspector(); }
+    if (t.signal) { box.innerHTML = `<h4>信号线 ${t.id}</h4><div class="hint">${t.from} ↔ ${t.to}<br>只用于展示和 3D 动画（吸气信号、开阀 TTL），不参与气流计算。</div>`; return; }
     const opts = DIAMS.map(([d, s]) => `<option value="${d}" ${d === t.diameter_mm ? "selected" : ""}>${s}</option>`).join("");
     box.innerHTML = `<h4>管子 ${t.id}</h4><div class="hint">${t.from} → ${t.to}</div>
       <label>内径（常用规格）</label><select id="f_dsel"><option value="">自定义…</option>${opts}</select>
@@ -349,6 +374,15 @@ window.addEventListener("message", ev => {
     S = JSON.parse(JSON.stringify(a.init || { nodes: [], tubes: [] }));
     for (const n of S.nodes) if (!n.kind) n.kind = n.type === "outlet" ? n.params.kind : n.type;
     sel = null; analysis = null; analysisStale = true;
+  }
+  // 3D 视图里拖动了器材：改位置 → 重新量管长 → 自动发回（等于点了一次“计算”）。
+  // 第一次收到时只记下编号，不应用（页面刷新后不重复应用旧的拖动）。
+  if (window._mv === undefined) window._mv = a.moves_nonce;
+  else if (a.moves && a.moves_nonce !== window._mv) {
+    window._mv = a.moves_nonce;
+    let hit = false;
+    for (const n of S.nodes) if (a.moves[n.id]) { [n.x, n.y] = a.moves[n.id].map(v => Math.round(v)); hit = true; }
+    if (hit) { draw(); document.getElementById("status").textContent = "计算中…"; setValue({ layout: S, action: "calc", nonce: Date.now() }); }
   }
   if (a.analysis && a.analysis_nonce !== undefined && a.analysis_nonce !== window._an) {
     window._an = a.analysis_nonce; analysis = a.analysis; analysisStale = false;

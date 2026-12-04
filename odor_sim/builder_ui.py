@@ -24,3 +24,11 @@ def icon_data_uris() -> dict:
 
 def builder_canvas(**kwargs):
     return _canvas(icons=icon_data_uris(), **kwargs)
+
+
+_view3d = components.declare_component("odor_view3d", path=str(Path(__file__).resolve().parent / "view3d_frontend"))
+
+
+def view3d(**kwargs):
+    """3D 物理回放视图：layout = 画布布局，payload = anim3d.build_payload 的结果（None = 静态示意）。"""
+    return _view3d(**kwargs)

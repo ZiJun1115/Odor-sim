@@ -18,9 +18,14 @@
 
 from __future__ import annotations
 
+import copy
+import json
+
 from .device import Device, DeviceError, _initial_state, solve_flows
 
 PORT_NODE_TYPES = {"source", "valve", "valve3", "bottle", "junction", "dead_volume", "outlet"}
+# 控制与信号器材：只用于展示（画布、3D 动画），不参与气流计算
+SIGNAL_TYPES = {"sensor", "mcu", "driver", "rpi", "eprime", "eeg"}
 MIN_TUBE_LENGTH = 1e-4  # m，短于此视为直接相连
 
 
@@ -31,12 +36,41 @@ def _endpoint(nid: str, port: str, types: dict) -> str:
     return nid
 
 
+def apply_moves(layout: dict, moves: dict) -> dict:
+    """返回新布局：把 moves = {器材 id: [x, y]}（画布像素）写进去，取整；不认识的 id 忽略；不改原布局。"""
+    out = copy.deepcopy(layout)
+    for n in out.get("nodes", []):
+        if n["id"] in moves:
+            x, y = moves[n["id"]]
+            n["x"], n["y"] = int(round(float(x))), int(round(float(y)))
+    return out
+
+
+def flow_signature(layout: dict) -> str:
+    """气流计算用到的全部内容（不含位置、不含信号器材和信号线）。
+
+    签名不变 = 装置在物理上没变，之前的精确计算结果可以保留（例如在 3D 里只挪动了位置、管长没变）。
+    """
+    types = {n["id"]: n["type"] for n in layout.get("nodes", [])}
+    nodes = sorted((n["id"], n["type"], json.dumps(n.get("params", {}), sort_keys=True, ensure_ascii=False))
+                   for n in layout.get("nodes", []) if n["type"] not in SIGNAL_TYPES)
+    tubes = sorted((tb["id"], tb["from"], tb.get("fromPort", "out"), tb["to"], tb.get("toPort", "in"),
+                    round(float(tb.get("length_m", 0.0)), 6), float(tb.get("diameter_mm", 3.2)),
+                    float(tb.get("delay_factor") or 1.0))
+                   for tb in layout.get("tubes", [])
+                   if not tb.get("signal") and types.get(tb["from"]) not in SIGNAL_TYPES
+                   and types.get(tb["to"]) not in SIGNAL_TYPES)
+    return json.dumps([nodes, tubes], ensure_ascii=False)
+
+
 def layout_to_device(layout: dict) -> Device:
     dev = Device()
     dev.direct_links = {}
     types = {}
     for n in layout.get("nodes", []):
         nid, t, prm = n["id"], n["type"], dict(n.get("params", {}))
+        if t in SIGNAL_TYPES:
+            continue
         if t not in PORT_NODE_TYPES:
             raise DeviceError(f"未知器材类型：{t}")
         types[nid] = t
@@ -51,8 +85,8 @@ def layout_to_device(layout: dict) -> Device:
         else:
             dev.add(nid, t, pos, **prm)
     for tb in layout.get("tubes", []):
-        if tb["from"] not in types or tb["to"] not in types:
-            continue
+        if tb.get("signal") or tb["from"] not in types or tb["to"] not in types:
+            continue   # 信号线、或连到信号器材的线：不是气路
         a = _endpoint(tb["from"], tb.get("fromPort", "out"), types)
         b = _endpoint(tb["to"], tb.get("toPort", "in"), types)
         L = float(tb.get("length_m", 0.0))

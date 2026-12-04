@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:#16201c;background:transparent}
+.stage{position:relative;height:560px;border-radius:12px;overflow:hidden;border:1px solid #d9e0dd;
+  background:radial-gradient(ellipse at 50% 30%,#ffffff,#eef2f0);touch-action:none}
+canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
+.lbl{position:absolute;transform:translate(-50%,-100%);padding:2px 7px;border-radius:6px;font-size:12px;white-space:nowrap;
+  background:rgba(255,255,255,.88);border:1px solid #d9e0dd;pointer-events:none}
+.hide-l .lbl{display:none}
+.status{position:absolute;left:10px;bottom:10px;right:10px;padding:6px 10px;border-radius:8px;background:rgba(255,255,255,.92);
+  border:1px solid #d9e0dd;font-size:13px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px;background:#8a8f8c}
+.zoom{position:absolute;right:10px;top:10px;display:grid;gap:6px}
+.zoom button,.ctrl button,.ctrl select{font:inherit;border:1px solid #d9e0dd;background:#fff;border-radius:8px;cursor:pointer}
+.zoom button{width:34px;height:34px;font-size:18px}
+.ctrl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.ctrl button,.ctrl select{height:34px;padding:0 12px}
+.ctrl .pri{background:#12a07a;border-color:#12a07a;color:#fff}
+.ctrl input[type=range]{flex:1;min-width:160px}
+.leg{display:flex;flex-wrap:wrap;gap:14px;margin-top:6px;font-size:12.5px;color:#5b6762}
+.leg i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:5px;vertical-align:-2px}
+.msg{position:absolute;left:50%;top:12px;transform:translateX(-50%);padding:5px 12px;border-radius:8px;background:#fff7e6;border:1px solid #f0c36d;font-size:13px}
+</style>
+</head>
+<body>
+<div class="stage" id="stage"><canvas id="cv"></canvas>
+  <div class="zoom"><button id="zi" title="放大">+</button><button id="zo" title="缩小">−</button></div>
+  <div class="msg" id="msg" hidden></div>
+  <div class="status" id="status"><span class="dot" id="bd"></span><span id="st">—</span></div>
+</div>
+<div class="ctrl">
+  <button class="pri" id="play">暂停</button>
+  <button id="restart">从头播放</button>
+  <label>慢放 <select id="speed"><option value="5">5 倍</option><option value="10">10 倍</option><option value="20" selected>20 倍</option><option value="50">50 倍</option><option value="100">100 倍</option></select></label>
+  <input type="range" id="scrub" min="0" max="1000" value="0" title="拖动跳到某一时刻">
+  <button id="lab">隐藏标签</button>
+  <button id="home">重置视角</button>
+</div>
+<div class="leg" id="leg"></div>
+<script>
+// ---------------------------------------------------------------- Streamlit 组件协议
+function send(type, data) { window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type }, data), "*"); }
+
+// ---------------------------------------------------------------- 相机与投影（Canvas 2D 自绘 3D，不需要 WebGL）
+const stage = document.getElementById("stage"), cv = document.getElementById("cv"), g = cv.getContext("2d");
+const cam = { yaw: -0.35, pitch: 0.75, dist: 16, tx: 0, ty: 0.5, tz: 0 };
+let HOME = { ...cam };
+let W = 0, H = 0, F = 0;
+function size() { const r = stage.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2); W = r.width; H = r.height;
+  cv.width = W * d; cv.height = H * d; g.setTransform(d, 0, 0, d, 0, 0); F = Math.min(W, H * 1.4) * 1.05; }
+new ResizeObserver(size).observe(stage); size();
+function P(x, y, z) { x -= cam.tx; y -= cam.ty; z -= cam.tz; const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const x1 = x * cy - z * sy, z1 = x * sy + z * cy, y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp, d = Math.max(0.5, cam.dist - z2);
+  return { x: W / 2 + F * x1 / d, y: H / 2 - F * y2 / d, d }; }
+const hex = h => [h >> 16 & 255, h >> 8 & 255, h & 255];
+const LV = (() => { const v = [-0.45, 0.8, 0.55], n = Math.hypot(...v); return v.map(a => a / n); })();
+const shade = (c, n, a = 1) => { const k = 0.58 + 0.42 * Math.max(0, n[0] * LV[0] + n[1] * LV[1] + n[2] * LV[2]); const [r, gg, b] = hex(c); return `rgba(${r * k | 0},${gg * k | 0},${b * k | 0},${a})`; };
+
+// ---------------------------------------------------------------- 几何
+let solids = [], balls = [], pipes = [], labels = {};
+const quad = (pts, n, c, a = 1) => { const o = { pts, n, c, a }; solids.push(o); return o; };
+function box(w, h, d, c, x, y, z, a = 1) { const X = [x - w / 2, x + w / 2], Y = [y - h / 2, y + h / 2], Z = [z - d / 2, z + d / 2], v = (i, j, k) => [X[i], Y[j], Z[k]];
+  quad([v(0, 1, 0), v(1, 1, 0), v(1, 1, 1), v(0, 1, 1)], [0, 1, 0], c, a); quad([v(0, 0, 1), v(1, 0, 1), v(1, 1, 1), v(0, 1, 1)], [0, 0, 1], c, a);
+  quad([v(1, 0, 0), v(0, 0, 0), v(0, 1, 0), v(1, 1, 0)], [0, 0, -1], c, a); quad([v(1, 0, 1), v(1, 0, 0), v(1, 1, 0), v(1, 1, 1)], [1, 0, 0], c, a);
+  quad([v(0, 0, 0), v(0, 0, 1), v(0, 1, 1), v(0, 1, 0)], [-1, 0, 0], c, a); }
+function cyl(r, h, c, x, y, z, a = 1, n = 16) { const y0 = y - h / 2, y1 = y + h / 2, top = [], faces = [];
+  for (let i = 0; i < n; i++) { const t0 = i / n * Math.PI * 2, t1 = (i + 1) / n * Math.PI * 2, m = (t0 + t1) / 2;
+    faces.push(quad([[x + r * Math.cos(t0), y0, z + r * Math.sin(t0)], [x + r * Math.cos(t1), y0, z + r * Math.sin(t1)], [x + r * Math.cos(t1), y1, z + r * Math.sin(t1)], [x + r * Math.cos(t0), y1, z + r * Math.sin(t0)]], [Math.cos(m), 0, Math.sin(m)], c, a));
+    top.push([x + r * Math.cos(t0), y1, z + r * Math.sin(t0)]); }
+  faces.push(quad(top, [0, 1, 0], c, a)); return faces; }
+const ball = (r, c, x, y, z) => { const b = { r, c, x, y, z }; balls.push(b); return b; };
+function curve(pts, n = 60) { const out = [], p = i => pts[Math.max(0, Math.min(pts.length - 1, i))];
+  for (let i = 0; i < pts.length - 1; i++) for (let k = 0; k < 10; k++) { const t = k / 10, a = p(i - 1), b = p(i), c = p(i + 1), d = p(i + 2), t2 = t * t, t3 = t2 * t;
+    out.push([0, 1, 2].map(j => 0.5 * (2 * b[j] + (-a[j] + c[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t2 + (-a[j] + 3 * b[j] - 3 * c[j] + d[j]) * t3))); }
+  out.push(pts[pts.length - 1]); const len = [0];
+  for (let i = 1; i < out.length; i++) len.push(len[i - 1] + Math.hypot(out[i][0] - out[i - 1][0], out[i][1] - out[i - 1][1], out[i][2] - out[i - 1][2]));
+  const res = []; let j = 0;
+  for (let s = 0; s <= n; s++) { const L0 = len[len.length - 1] * s / n; while (j < len.length - 2 && len[j + 1] < L0) j++; const f = (L0 - len[j]) / ((len[j + 1] - len[j]) || 1); res.push(out[j].map((v, k) => v + (out[j + 1][k] - v) * f)); }
+  return { pts: res, len: len[len.length - 1] }; }
+const at = (pts, t) => { t = Math.max(0, Math.min(1, t)); const s = t * (pts.length - 1), i = Math.min(pts.length - 2, Math.floor(s)), f = s - i; return pts[i].map((v, k) => v + (pts[i + 1][k] - v) * f); };
+
+// ---------------------------------------------------------------- 颜色
+const SPC = [0xec4899, 0x0ea5e9, 0xf59e0b, 0x22c55e, 0x8b5cf6], AIR = 0xb3b8b6, SIG = 0x6a5fd8, TTL = 0xe0623a, MARK = 0x3d7fd1;
+function mix(cs, sp) {           // 浓度 → 颜色（各气味按浓度加权，越浓越接近该气味的颜色）
+  let tot = 0, r = 0, gg = 0, b = 0;
+  sp.forEach((s, i) => { const c = Math.max(0, cs[s] || 0); tot += c; const [R, G, B] = hex(SPC[i % SPC.length]); r += c * R; gg += c * G; b += c * B; });
+  if (tot < 0.005) return AIR;
+  const k = Math.min(1, Math.sqrt(tot / 0.25)), [aR, aG, aB] = hex(AIR);
+  return ((aR + (r / tot - aR) * k) << 16) | ((aG + (gg / tot - aG) * k) << 8) | (aB + (b / tot - aB) * k);
+}
+
+// ---------------------------------------------------------------- 场景（由画布布局生成）
+const kindOf = n => n.kind || (n.type === "outlet" ? (n.params || {}).kind : n.type);
+const SIGNAL = new Set(["sensor", "mcu", "driver", "rpi", "eprime", "eeg"]);
+let L = null, PAY = null, nodes3 = {}, tubes3 = [], sigs3 = [];
+const NAME = { sensor: "差压传感器", mcu: "单片机", driver: "阀门驱动", rpi: "树莓派", eprime: "E-Prime", eeg: "EEG + fNIRS" };
+
+const SC = 1 / 55;                     // 画布 55 px = 3D 里 1 个单位（只是示意比例）
+let CX = 0, CY = 0;                     // 画布坐标的中心（3D 原点）
+function build(keep = false) {          // keep = 只是器材挪了位置：不重置视角、不改中心、保留颗粒
+  const oldParts = {}; for (const tb of tubes3) oldParts[tb.t.id] = tb.parts;
+  solids = []; balls = []; pipes = []; nodes3 = {}; tubes3 = []; sigs3 = [];
+  for (const k in labels) labels[k].remove(); labels = {};
+  const ns = L.nodes || [];
+  if (!ns.length) return;
+  const xs = ns.map(n => n.x), ys = ns.map(n => n.y);
+  if (!keep) {
+    CX = (Math.min(...xs) + Math.max(...xs)) / 2; CY = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * SC;
+    cam.dist = Math.max(10, span * 1.25); HOME = { ...cam };
+  }
+  for (const n of ns) {
+    const k = kindOf(n), x = (n.x - CX) * SC, z = (n.y - CY) * SC, o = { n, k, x, z, w: 0.5, py: 0.35 };
+    if (k === "source") { cyl(0.28, 1.4, 0x6f8f86, x, 0.7, z); cyl(0.12, 0.25, 0x4a5550, x, 1.5, z); box(0.3, 0.25, 0.3, 0x3c4a45, x + 0.32, 0.4, z); o.w = 0.75; o.py = 0.4; }
+    else if (k === "valve" || k === "valve3") { box(k === "valve3" ? 0.7 : 0.55, 0.45, 0.5, 0x3c4a45, x, 0.25, z); cyl(0.17, 0.4, 0xb08a3a, x, 0.68, z); o.led = ball(0.07, 0x555555, x + 0.2, 0.5, z + 0.26); o.w = k === "valve3" ? 0.75 : 0.6; o.py = 0.25; }
+    else if (k === "bottle") { const r = 0.32 * Math.cbrt(Math.max(1, (n.params || {}).head_ml || 20) / 20); cyl(r * 0.92, 0.35, 0xd9a43a, x, 0.2, z, 0.9);
+      o.head = cyl(r * 0.88, 0.7, 0xffffff, x, 0.75, z, 0.25); cyl(r, 1.2, 0xbfe0d8, x, 0.6, z, 0.3); cyl(r * 0.5, 0.12, 0x444444, x, 1.26, z); o.w = r * 2; o.py = 1.0; }
+    else if (k === "junction") { ball(0.13, 0x8a8f8c, x, 0.3, z); o.w = 0.2; o.py = 0.3; }
+    else if (k === "dead_volume") { box(0.3, 0.2, 0.25, 0x8a8f8c, x, 0.3, z); o.w = 0.3; o.py = 0.3; }
+    else if (k === "nose") { cyl(0.3, 0.8, 0xe7c6a8, x + 0.75, 0.4, z); o.headB = ball(0.85, 0xe7c6a8, x + 0.75, 1.6, z); ball(0.18, 0xdcb595, x - 0.12, 1.45, z);
+      o.glow = ball(0.11, 0x6a5fd8, x - 0.3, 1.3, z); o.w = 0.1; o.py = 1.3; o.px = x - 0.3; }
+    else if (k === "exhaust") { cyl(0.22, 0.5, 0x9aa3a0, x, 0.25, z); cyl(0.12, 0.2, 0x666666, x, 0.6, z); o.w = 0.45; o.py = 0.5; }
+    else if (k === "sensor") { box(0.5, 0.25, 0.4, 0x5a50c0, x, 0.13, z); o.py = 0.26; }
+    else if (k === "mcu") { box(1.0, 0.08, 0.6, 0x1f7a4d, x, 0.05, z); box(0.3, 0.08, 0.3, 0x222222, x, 0.13, z); o.led = ball(0.06, 0x555555, x + 0.35, 0.15, z - 0.2); o.py = 0.12; }
+    else if (k === "driver") { box(0.7, 0.08, 0.45, 0x2a6a6a, x, 0.05, z); box(0.2, 0.2, 0.2, 0x111111, x - 0.1, 0.18, z); o.py = 0.12; }
+    else if (k === "rpi") { box(1.0, 0.1, 0.7, 0x1d8a53, x, 0.06, z); box(0.3, 0.1, 0.3, 0x333333, x - 0.1, 0.16, z); o.py = 0.14; }
+    else if (k === "eprime") { box(1.4, 0.06, 0.9, 0x9aa3a0, x, 0.04, z); box(1.4, 0.9, 0.06, 0x2b3330, x, 0.5, z - 0.4); o.py = 0.1; }
+    else if (k === "eeg") { box(1.2, 0.65, 0.8, 0x3d7fd1, x, 0.33, z); o.led = ball(0.07, 0x555555, x + 0.4, 0.7, z + 0.41); o.py = 0.4; }
+    nodes3[n.id] = o;
+    const d = document.createElement("div"); d.className = "lbl"; d.textContent = n.id; stage.appendChild(d);
+    labels[n.id] = d; o.ly = k === "nose" ? 2.6 : (k === "source" ? 1.9 : 1.5);
+  }
+  for (const t of (L.tubes || [])) {
+    const A = nodes3[t.from], B = nodes3[t.to];
+    if (!A || !B) continue;
+    const sig = t.signal || SIGNAL.has(A.k) || SIGNAL.has(B.k);
+    const port = (o, p) => {
+      if (sig) return o.k === "nose" ? [o.px, 1.2, o.z + 0.15] : [o.x, o.py, o.z + (SIGNAL.has(o.k) ? 0 : 0.28)];
+      if (o.k === "nose") return [o.px, o.py, o.z];
+      const sx = p === "in" ? -1 : 1, dz = p === "nc" ? -0.14 : p === "no" ? 0.14 : 0;
+      return [o.x + sx * o.w / 2, o.py, o.z + dz];
+    };
+    const a = port(A, t.fromPort), b = port(B, t.toPort);
+    const dist = Math.hypot(b[0] - a[0], b[2] - a[2]);
+    const lift = Math.max(a[1], b[1]) + (sig ? 0.05 : 0.15 + 0.06 * dist);
+    const pts = sig ? [a, [a[0], 0.04, a[2]], [(a[0] + b[0]) / 2, 0.03, (a[2] + b[2]) / 2], [b[0], 0.04, b[2]], b]
+      : [a, [a[0] + (t.fromPort === "in" ? -0.3 : 0.3), a[1], a[2]], [(a[0] + b[0]) / 2, lift, (a[2] + b[2]) / 2], [b[0] + (t.toPort === "in" ? -0.3 : 0.3) * (B.k === "nose" ? -1 : 1), b[1], b[2]], b];
+    const c = curve(pts, 80);
+    if (sig) { pipes.push({ pts: c.pts, r: 0.02, c: SIG, a: 0.9 }); sigs3.push({ t, A, B, pts: c.pts, ps: [...Array(6).keys()].map(i => i / 6) }); continue; }
+    const r = Math.max(0.03, Math.min(0.09, (t.diameter_mm || 3.2) * 0.02));
+    pipes.push({ pts: c.pts, r, c: 0xb4c4bf, a: 0.75 });
+    const n = Math.max(4, Math.min(45, Math.round(c.len * 7)));
+    tubes3.push({ t, pts: c.pts, n, parts: [] });
+  }
+  resetParticles();
+  if (keep) for (const tb of tubes3) if (oldParts[tb.t.id] && oldParts[tb.t.id].length === tb.n) tb.parts = oldParts[tb.t.id];
+  const sp = PAY ? PAY.species : [];
+  document.getElementById("leg").innerHTML = `<span><i style="background:#b3b8b6"></i>干净空气</span>` +
+    sp.map((s, i) => `<span><i style="background:#${SPC[i % SPC.length].toString(16).padStart(6, "0")}"></i>气味：${s}</span>`).join("") +
+    `<span><i style="background:#6a5fd8"></i>呼吸/控制信号</span><span><i style="background:#e0623a"></i>开阀 TTL</span>` +
+    `<span>颗粒走完一根管的时间 = 该管实际停留时间 × κ（按计算结果），慢放后显示</span>`;
+}
+
+// ---------------------------------------------------------------- 物理回放
+let tau = 0, playing = true, T0 = -150, T1 = 1000;
+function idxAt(ms) { const t = PAY.t_ms; if (ms <= t[0]) return 0; if (ms >= t[t.length - 1]) return t.length - 1;
+  let lo = 0, hi = t.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (t[m] <= ms) lo = m; else hi = m; } return lo; }
+function inletAt(info, i) { const o = {}; for (const s of PAY.species) o[s] = info.inlet[s][i]; return o; }
+function resetParticles() {
+  for (const tb of tubes3) {
+    const info = PAY && PAY.tubes[tb.t.id];
+    tb.parts = [...Array(tb.n).keys()].map(i => ({ s: (i + 0.5) / tb.n, c: info ? mix(info.init, PAY.species) : AIR }));
+  }
+}
+function valveOn(id, ms) { const v = PAY && PAY.valves[id]; if (!v) return false; const sw = v.switch_ms.filter(x => x <= ms).length % 2 === 1; return v.normally === "open" ? !sw : sw; }
+function step(dms) {
+  if (!PAY) return;
+  const i = idxAt(tau);
+  for (const tb of tubes3) {
+    const info = PAY.tubes[tb.t.id]; if (!info || !info.dir) continue;
+    const q = info.flow_lpm[i] / 60 * 1000;                 // mL/s
+    const ds = q / (info.kappa * info.vol_ml) * dms / 1000;  // 本帧走过的管长比例
+    for (const p of tb.parts) { p.s += ds; if (p.s >= 1) { p.s -= 1; p.c = mix(inletAt(info, i), PAY.species); } }
+  }
+  for (const s of sigs3) for (let k = 0; k < s.ps.length; k++) s.ps[k] = (s.ps[k] + dms / 400) % 1;
+}
+
+// ---------------------------------------------------------------- 绘制
+function draw() {
+  g.clearRect(0, 0, W, H);
+  const xs = Object.values(nodes3).map(o => o.x), zs = Object.values(nodes3).map(o => o.z);
+  if (xs.length) { const x0 = Math.min(...xs) - 1.5, x1 = Math.max(...xs) + 1.8, z0 = Math.min(...zs) - 1.2, z1 = Math.max(...zs) + 1.2;
+    const bench = [[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]].map(v => P(...v));
+    g.beginPath(); bench.forEach((p, i) => i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)); g.closePath(); g.fillStyle = "rgba(190,200,196,0.5)"; g.fill(); g.strokeStyle = "rgba(120,130,126,.5)"; g.stroke(); }
+  const items = [];
+  for (const s of solids) { const pp = s.pts.map(v => P(...v)); items.push({ d: pp.reduce((m, p) => m + p.d, 0) / pp.length, k: 0, pp, s }); }
+  for (const b of balls) { const p = P(b.x, b.y, b.z); items.push({ d: p.d, k: 1, p, b }); }
+  for (const pi of pipes) for (let i = 0; i < pi.pts.length - 1; i++) { const a = P(...pi.pts[i]), b = P(...pi.pts[i + 1]); items.push({ d: (a.d + b.d) / 2 + 0.02, k: 2, a, b, pi }); }
+  for (const tb of tubes3) { const info = PAY && PAY.tubes[tb.t.id], dir = info ? info.dir : 1;
+    for (const p of tb.parts) { const v = at(tb.pts, dir < 0 ? 1 - p.s : p.s), q = P(...v); items.push({ d: q.d - 0.05, k: 3, p: q, c: p.c, r: 0.055 }); } }
+  // 信号颗粒：吸气时呼吸信号（紫）；开阀后 80 ms 内 TTL（橙）；E-Prime 线一直有流程 marker（蓝）
+  const inh = PAY && tau >= PAY.inhale_ms[0] && tau <= PAY.inhale_ms[1];
+  const ev = PAY ? Object.values(PAY.valves).flatMap(v => v.switch_ms) : [];
+  const ttl = ev.some(e => tau >= e && tau <= e + 80), drv = ev.some(e => tau >= e - 25 && tau <= e + 25);
+  for (const s of sigs3) {
+    const ks = new Set([s.A.k, s.B.k]); let c = null;
+    if (ks.has("eeg") && ks.has("eprime")) c = MARK;
+    else if (ks.has("eeg")) c = ttl ? TTL : null;
+    else if (ks.has("driver") || ks.has("valve") || ks.has("valve3")) c = drv ? SIG : null;
+    else if (ks.has("sensor") || ks.has("nose")) c = inh ? SIG : null;
+    else c = SIG;
+    if (c === null) continue;
+    for (const t of s.ps) { const q = P(...at(s.pts, t)); items.push({ d: q.d - 0.05, k: 3, p: q, c, r: 0.04 }); }
+  }
+  items.sort((m, n) => n.d - m.d);
+  for (const it of items) {
+    if (it.k === 0) { g.beginPath(); it.pp.forEach((p, i) => i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)); g.closePath(); const fs = shade(it.s.c, it.s.n, it.s.a); g.fillStyle = fs; g.fill();
+      g.strokeStyle = it.s.a >= 0.99 ? fs : "rgba(120,150,145,0.25)"; g.lineWidth = 0.7; g.stroke(); }
+    else if (it.k === 1) { const r = Math.max(1.5, it.b.r * F / it.p.d), [R, G, B] = hex(it.b.c), gr = g.createRadialGradient(it.p.x - r * .35, it.p.y - r * .35, r * .1, it.p.x, it.p.y, r);
+      gr.addColorStop(0, `rgb(${Math.min(255, R + 60)},${Math.min(255, G + 60)},${Math.min(255, B + 60)})`); gr.addColorStop(1, `rgb(${R * .6 | 0},${G * .6 | 0},${B * .6 | 0})`);
+      g.beginPath(); g.arc(it.p.x, it.p.y, r, 0, 7); g.fillStyle = gr; g.fill(); }
+    else if (it.k === 2) { const [R, G, B] = hex(it.pi.c); g.strokeStyle = `rgba(${R},${G},${B},${it.pi.a})`; g.lineWidth = Math.max(1, it.pi.r * 2 * F / it.a.d); g.lineCap = "round"; g.beginPath(); g.moveTo(it.a.x, it.a.y); g.lineTo(it.b.x, it.b.y); g.stroke(); }
+    else { const r = Math.max(2, it.r * F / it.p.d), [R, G, B] = hex(it.c); g.beginPath(); g.arc(it.p.x, it.p.y, r, 0, 7); g.fillStyle = `rgb(${R},${G},${B})`; g.fill(); g.strokeStyle = "rgba(40,50,46,.5)"; g.lineWidth = .7; g.stroke(); }
+  }
+  for (const id in labels) { const o = nodes3[id], q = P(o.x, o.ly, o.z); labels[id].style.left = q.x + "px"; labels[id].style.top = q.y + "px"; }
+}
+
+// ---------------------------------------------------------------- 每帧：器材状态 + 状态栏
+function update() {
+  const i = PAY ? idxAt(tau) : 0, sp = PAY ? PAY.species : [];
+  const inh = PAY && tau >= PAY.inhale_ms[0] && tau <= PAY.inhale_ms[1];
+  for (const id in nodes3) { const o = nodes3[id];
+    if (o.led && (o.k === "valve" || o.k === "valve3")) o.led.c = valveOn(id, tau) ? 0x12a07a : 0x555555;
+    if (o.k === "bottle" && o.head && PAY && PAY.nodes[id]) { const cs = {}; for (const s of sp) cs[s] = PAY.nodes[id][s][i]; const c = mix(cs, sp); for (const f of o.head) { f.c = c; f.a = 0.45; } }
+    if (o.k === "nose" && PAY && PAY.nodes[id]) { const cs = {}; for (const s of sp) cs[s] = PAY.nodes[id][s][i]; o.glow.c = mix(cs, sp); o.glow.r = 0.11 + 0.08 * Math.min(1, sp.reduce((m, s) => m + cs[s], 0) * 4);
+      o.headB.r = 0.85 * (1 + (inh ? 0.02 : 0)); }
+    if (o.k === "mcu" || o.k === "eeg") { const ev = PAY ? Object.values(PAY.valves).flatMap(v => v.switch_ms) : []; o.led.c = ev.some(e => tau >= e && tau <= e + 80) ? 0xe0623a : 0x555555; }
+  }
+  document.getElementById("bd").style.background = inh ? "#6a5fd8" : "#8a8f8c";
+  if (!PAY) { document.getElementById("st").textContent = "静态 3D 示意。点上方“精确计算”后，可以按物理计算回放气流。"; return; }
+  const vs = Object.keys(PAY.valves).map(id => `${id}${valveOn(id, tau) ? " 开" : " 关"}`).join("，");
+  const noseId = Object.keys(nodes3).find(id => nodes3[id].k === "nose");
+  const nc = noseId && PAY.nodes[noseId] ? sp.map(s => `${s} ${PAY.nodes[noseId][s][i].toFixed(3)}`).join("，") : "";
+  document.getElementById("st").innerHTML = `<b>${tau.toFixed(0)} ms</b>（吸气起点 = 0）　${inh ? "吸气" : (tau < 0 ? "吸气前" : "呼气")}` +
+    `　开阀命令 ${PAY.lag_ms.toFixed(0)} ms　${vs}` + (nc ? `　鼻导管浓度：${nc}` : "");
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
+  if (playing && PAY) {
+    const dms = dt * 1000 / (+document.getElementById("speed").value);
+    tau += dms; step(dms);
+    if (tau > T1) { tau = T0; resetParticles(); }
+    document.getElementById("scrub").value = Math.round((tau - T0) / (T1 - T0) * 1000);
+  }
+  update(); draw(); requestAnimationFrame(frame);
+}
+
+// ---------------------------------------------------------------- 交互
+const $ = id => document.getElementById(id);
+$("play").onclick = e => { playing = !playing; e.target.textContent = playing ? "暂停" : "播放"; };
+$("restart").onclick = () => { tau = T0; resetParticles(); playing = true; $("play").textContent = "暂停"; };
+$("scrub").oninput = e => {   // 跳到某一时刻：从头快速推进（保证颗粒状态与物理一致）
+  if (!PAY) return; const target = T0 + (T1 - T0) * e.target.value / 1000; tau = T0; resetParticles();
+  while (tau < target) { const d = Math.min(1, target - tau); tau += d; step(d); } };
+$("lab").onclick = e => { const off = stage.classList.toggle("hide-l"); e.target.textContent = off ? "显示标签" : "隐藏标签"; };
+$("home").onclick = () => Object.assign(cam, HOME);
+$("zi").onclick = () => cam.dist = Math.max(4, cam.dist - 2); $("zo").onclick = () => cam.dist = Math.min(60, cam.dist + 2);
+// 屏幕点 → 桌面（y = 0 平面）上的世界坐标：P() 的逆运算
+function ground(u, v) {
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const kx = (u - W / 2) / F, ky = -(v - H / 2) / F, Y0 = -cam.ty;     // x1 = kx·d，y2 = ky·d，z2 = dist − d
+  const den = ky * cp - sp; if (Math.abs(den) < 1e-6) return null;
+  const d = (Y0 - sp * cam.dist) / den; if (!(d > 0.5)) return null;
+  const x1 = kx * d, y2 = ky * d, z2 = cam.dist - d, z1 = -y2 * sp + z2 * cp;
+  return { x: x1 * cy + z1 * sy + cam.tx, z: -x1 * sy + z1 * cy + cam.tz };
+}
+// 鼠标下的器材：看器材底部和中部两个点，离鼠标 26 px 以内取最近的
+function pick(u, v) {
+  let best = null, bd = 26;
+  for (const id in nodes3) { const o = nodes3[id], cxw = o.k === "nose" ? o.x + 0.4 : o.x;
+    for (const y of [0.05, o.py, o.ly * 0.8]) { const q = P(cxw, y, o.z), dd = Math.hypot(q.x - u, q.y - v); if (dd < bd) { bd = dd; best = id; } } }
+  return best;
+}
+const local = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+let drag = null;
+cv.addEventListener("pointerdown", e => {
+  cv.setPointerCapture(e.pointerId);
+  const [u, v] = local(e), id = pick(u, v), gp = id && ground(u, v);
+  if (id && gp) { const o = nodes3[id]; drag = { id, dx: o.x - gp.x, dz: o.z - gp.z, moved: false }; cv.style.cursor = "grabbing"; }
+  else drag = { x: e.clientX, y: e.clientY };
+});
+cv.addEventListener("pointermove", e => {
+  const [u, v] = local(e);
+  if (!drag) { cv.style.cursor = pick(u, v) ? "grab" : "default"; return; }
+  if (drag.id) {               // 拖器材：沿桌面移动，位置换回画布坐标
+    const gp = ground(u, v); if (!gp) return;
+    const n = L.nodes.find(m => m.id === drag.id); if (!n) return;
+    n.x = Math.max(20, Math.round(CX + (gp.x + drag.dx) / SC)); n.y = Math.max(20, Math.round(CY + (gp.z + drag.dz) / SC));   // 不拖出画布左/上边
+    drag.moved = true; build(true); return;
+  }
+  cam.yaw += (e.clientX - drag.x) * 0.008; cam.pitch = Math.max(0.12, Math.min(1.45, cam.pitch + (e.clientY - drag.y) * 0.006)); drag = { x: e.clientX, y: e.clientY };
+});
+cv.addEventListener("pointerup", () => {
+  if (drag && drag.id && drag.moved) {      // 松手：把新位置交给 Python → 画布重新量管长、快速估算
+    const n = L.nodes.find(m => m.id === drag.id);
+    send("streamlit:setComponentValue", { value: { moves: { [n.id]: [n.x, n.y] }, nonce: Date.now() }, dataType: "json" });
+    $("msg").hidden = false; $("msg").textContent = `已移动 ${n.id}：画布重新量管长并快速估算` + (PAY ? "；管长变了的话需要重新精确计算" : "");
+  }
+  drag = null; cv.style.cursor = "default";
+});
+cv.addEventListener("wheel", e => { e.preventDefault(); cam.dist = Math.max(4, Math.min(60, cam.dist + e.deltaY * 0.01)); }, { passive: false });
+
+let key = null, lastPV = null;
+window.addEventListener("message", ev => {
+  const d = ev.data;
+  if (!d || d.type !== "streamlit:render") return;
+  const a = d.args || {};
+  const k = JSON.stringify([a.layout_version, a.payload_version]);
+  if (k === key) return;
+  const ids = l => JSON.stringify((l && l.nodes || []).map(n => n.id).sort());
+  const keep = !!L && ids(L) === ids(a.layout) && !!L.nodes.length;
+  key = k; L = a.layout || { nodes: [], tubes: [] }; PAY = a.payload || null;
+  if (PAY) { T0 = -150; T1 = PAY.t_ms[PAY.t_ms.length - 1] + 150; tau = T0; }
+  $("msg").hidden = !!PAY; $("msg").textContent = "静态示意：点上方“精确计算”后回放真实气流";
+  build(keep);
+  if (a.payload_version !== lastPV) { lastPV = a.payload_version; resetParticles(); }   // 新的计算结果：颗粒从头开始
+  send("streamlit:setFrameHeight", { height: 680 });
+});
+send("streamlit:componentReady", { apiVersion: 1 });
+send("streamlit:setFrameHeight", { height: 680 });
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

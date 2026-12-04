@@ -17,7 +17,8 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from odor_sim.builder import layout_to_device, quick_estimate
+from odor_sim.anim3d import build_payload
+from odor_sim.builder import apply_moves, flow_signature, layout_to_device, quick_estimate
 from odor_sim.breathing import BreathParams, detect_events, generate_breathing
 from odor_sim.device import DeviceError, tube_summary
 from odor_sim.schedule import nose_outlet, precision_mc, simulate_schedule
@@ -30,7 +31,7 @@ plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
 plt.rcParams["axes.unicode_minus"] = False
 st.set_page_config(page_title="装置搭建", layout="wide")
 
-from odor_sim.builder_ui import builder_canvas as builder  # noqa: E402
+from odor_sim.builder_ui import builder_canvas as builder, view3d  # noqa: E402
 
 
 def template(kind: str) -> dict:
@@ -94,6 +95,14 @@ def two_odor_template() -> dict:
                   n(f"气味{ch}", "bottle", 420, y - 50, head_ml=10.0, k_evap=5.0, c_init=1.0)]
         tubes += [t(f"进{ch}", f"气源{ch}", f"阀{ch}"), t(f"瓶管{ch}", f"阀{ch}", f"气味{ch}", ap="nc"),
                   t(f"瓶后{ch}", f"气味{ch}", "汇合", 0.3), t(f"旁路{ch}", f"阀{ch}", "汇合", 0.3, ap="no")]
+    # 控制与信号（只展示）：鼻导管测压腔 → 差压传感器 → 单片机 → 驱动电路 → 两个阀；单片机开阀时发 TTL 给 EEG
+    nodes += [n("传感器", "sensor", 900, 420), n("单片机", "mcu", 700, 470), n("驱动", "driver", 420, 600),
+              n("脑电", "eeg", 900, 600)]
+
+    def s(id_, a, b):
+        return {"id": id_, "from": a, "fromPort": "sig", "to": b, "toPort": "sig", "signal": True, "length_m": 0}
+    tubes += [s("信号线1", "鼻导管", "传感器"), s("信号线2", "传感器", "单片机"), s("信号线3", "单片机", "驱动"),
+              s("信号线4", "驱动", "阀A"), s("信号线5", "驱动", "阀B"), s("信号线6", "单片机", "脑电")]
     return {"nodes": nodes, "tubes": tubes}
 
 
@@ -116,12 +125,14 @@ valve_ms = c4.number_input("阀门延迟 ms", value=3.0, min_value=0.0, step=1.0
 t_end_ms = c5.number_input("精确计算时长 ms", value=800.0, min_value=50.0, step=100.0)
 
 val = builder(init=ss.init, init_version=ss.init_version, analysis=ss.est, analysis_nonce=ss.est_nonce,
-              key="odor_builder", default=None)
+              moves=ss.get("moves3d"), moves_nonce=ss.get("moves3d_nonce"), key="odor_builder", default=None)
 if val and val.get("nonce") != ss.last_nonce:
     ss.last_nonce = val["nonce"]
+    old_sig = flow_signature(ss.layout) if ss.layout else None
     ss.layout = val["layout"]
-    ss.precise = None
-    ss.mc = None
+    if flow_signature(ss.layout) != old_sig:   # 只挪了位置、管长没变（如固定长度的管、信号器材）→ 保留精确结果
+        ss.precise = None
+        ss.mc = None
     try:
         ss.est = quick_estimate(layout_to_device(ss.layout), valve_delay=valve_ms / 1000)
     except DeviceError as e:
@@ -177,8 +188,25 @@ else:
                 ev = detect_events(br, bp, np.random.default_rng(0))
                 lag = float(ev.inhale[0] - br.inhale_onsets[0]) if len(ev.inhale) else 0.0
                 ss.precise = (dev, res, br, lag)
+                ss.precise_ver = ss.get("precise_ver", 0) + 1
         except DeviceError as e:
             st.error(f"装置结构有问题：{e}")
+
+    st.subheader("3D 视图：物理回放")
+    st.caption("按你在画布上的设计自动生成（位置是示意比例）。拖动旋转、滚轮缩放。精确计算后，颗粒按计算出的每根管流量移动"
+               "（走完一根管的时间 = 该管停留时间 × κ），颜色按入口气味浓度；阀门按时间表动作；时间以吸气起点为 0，可慢放。"
+               "控制与信号器材只作展示。")
+    pay = None
+    if ss.precise is not None:
+        dev3, res3, _, lag3 = ss.precise
+        pay = build_payload(ss.layout, dev3, res3, lag_s=lag3, inhale_s=period * inh_frac, valve_delay=valve_ms / 1000)
+    v3 = view3d(layout=ss.layout, layout_version=ss.est_nonce, payload=pay,
+                payload_version=ss.get("precise_ver", 0) if pay else 0, key="view3d", default=None)
+    if v3 and v3.get("nonce") != ss.get("moves3d_nonce"):
+        # 3D 里拖动了器材：先更新本页布局，再交给画布重新量管长并快速估算（画布收到后自动发回新布局）
+        ss.moves3d, ss.moves3d_nonce = v3["moves"], v3["nonce"]
+        ss.layout = apply_moves(ss.layout, v3["moves"])
+        st.rerun()
 
     if ss.precise is not None:
         dev, res, br, lag = ss.precise
