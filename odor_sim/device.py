@@ -40,6 +40,7 @@ from .transport import (
     lpm_to_m3s,
     reynolds_number,
     segment_step_response,
+    stretch_step,
 )
 
 # 每种元件的默认参数（配置单位）与中文名
@@ -333,7 +334,7 @@ def simulate_device(dev: Device, t_end: float, dt: float = 5e-4, valve_delay: fl
         if n.type == "tube" and q > 0:
             seg = TubeSegment(n.params["length_m"], n.params["diameter_mm"] * 1e-3, q)
             s, w = segment_step_response(seg, D_m, model, t, numerics=num)
-            steps[k] = s
+            steps[k] = stretch_step(t, s, float(n.params.get("delay_factor", 1.0)))   # 管路系数 κ
             warnings += [f"{k}：{x}" for x in w]
 
     conc = {k: {} for k in dev.nodes}

@@ -310,11 +310,14 @@ function inspector() {
       <label>内径 mm</label><input id="f_d" type="number" step="0.1" min="0.1" value="${t.diameter_mm}">
       <label><input id="f_fixed" type="checkbox" style="width:auto" ${t.fixed ? "checked" : ""}> 固定长度（不跟画的长度变）</label>
       <label>长度 m</label><input id="f_len" type="number" step="0.05" min="0" value="${t.length_m}" ${t.fixed ? "" : "disabled"}>
-      <div class="hint" style="margin-top:8px">不勾选时，长度 = 画出来的管子长度（1 格 = 10 cm）。盘起来的长管可以勾选后直接输入。长度为 0 表示直接相连。</div>`;
+      <label>管路系数 κ（PID 标定，1 = 纯模型）</label><input id="f_kappa" type="number" step="0.05" min="0.1" value="${t.delay_factor ?? 1}">
+      <div class="hint" style="margin-top:8px">不勾选时，长度 = 画出来的管子长度（1 格 = 10 cm）。盘起来的长管可以勾选后直接输入。长度为 0 表示直接相连。<br>
+      κ 把这根管的时延拉长 κ 倍，用来吸收管壁吸附、弯管、接头混合等模型 D 没算的效应。Wu 2024 的 4.5 mm 管实测标定 κ ≈ 2.0。</div>`;
     document.getElementById("f_dsel").onchange = e => { if (e.target.value) { t.diameter_mm = parseFloat(e.target.value); changed(); } };
     document.getElementById("f_d").onchange = e => { t.diameter_mm = Math.max(0.1, parseFloat(e.target.value) || 3.2); changed(); };
     document.getElementById("f_fixed").onchange = e => { t.fixed = e.target.checked; changed(); };
     document.getElementById("f_len").onchange = e => { t.length_m = Math.max(0, parseFloat(e.target.value) || 0); changed(); };
+    document.getElementById("f_kappa").onchange = e => { t.delay_factor = Math.max(0.1, parseFloat(e.target.value) || 1); changed(); };
   }
 }
 

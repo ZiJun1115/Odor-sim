@@ -31,7 +31,7 @@ import pandas as pd
 from .breathing import BreathParams, detect_events, generate_breathing
 from .components import convolve_step
 from .device import Device, DeviceError, Flows, _initial_state, solve_flows, valve_is_open
-from .transport import DELIVERY_NUMERICS, TubeSegment, arrival_time, segment_step_response
+from .transport import DELIVERY_NUMERICS, TubeSegment, arrival_time, segment_step_response, stretch_step
 
 
 def valve_switch_times(n, valve_delay: float, offset: float = 0.0) -> list[float]:
@@ -151,6 +151,7 @@ def simulate_schedule(dev: Device, t_end: float, dt: float = 5e-4, valve_delay: 
             q_ref = float(q[k].max())
             seg = TubeSegment(n.params["length_m"], n.params["diameter_mm"] * 1e-3, q_ref)
             s, w = segment_step_response(seg, D_m, model, t, numerics=num)
+            s = stretch_step(t, s, float(n.params.get("delay_factor", 1.0)))   # 管路系数 κ
             steps[k] = (q_ref, s)
             warnings += [f"{k}：{x}" for x in w]
 

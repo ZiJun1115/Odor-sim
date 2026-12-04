@@ -149,6 +149,8 @@ else:
     st.caption("时间从开阀命令算起。平均到达 = 阀门延迟 + 沿途 Σ 体积/流量（关阀时已充满气味的管段不计）；"
                "最早到达 = 层流中心线最先到达（V/2Q），实际 10% 起始时间会稍晚。"
                "浓度相对饱和顶空：初始 = 瓶内饱和时，稳态 = 瓶子长期吹扫后。")
+    for w in est.get("warnings", []):
+        st.warning(f"适用范围提醒 · 管子 {w['tube']}（{w['kind']}）：{w['text']}")
     st.download_button("导出装置 JSON（上次计算时的设计）", json.dumps(ss.layout, ensure_ascii=False, indent=1),
                        file_name="device_layout.json", mime="application/json")
 

@@ -359,6 +359,17 @@ DELIVERY_NUMERICS = {
 }
 
 
+def stretch_step(t: np.ndarray, s: np.ndarray, factor: float) -> np.ndarray:
+    """管路系数 κ：把阶跃响应在时间上拉伸 κ 倍（κ = 1 不变）。
+
+    用来吸收模型 D（直管、充分发展层流）以外的效应：管壁吸附、弯管与接头混合、内径偏差等。
+    κ 要用 PID 实测数据标定（见 odor_sim/wu2024.py），不是物理推导值。
+    """
+    if factor == 1.0:
+        return s
+    return np.interp(t / factor, t, s)
+
+
 def segment_step_response(seg: TubeSegment, D_m: float, model: str, t: np.ndarray,
                           numerics: dict | None = None, model_params: dict | None = None):
     """统一接口：返回该管段在时间网格 t 上的阶跃响应，以及警告列表。

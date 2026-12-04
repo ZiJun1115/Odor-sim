@@ -60,7 +60,8 @@ def layout_to_device(layout: dict) -> Device:
             dev.connect(a, b)
             dev.direct_links[tb["id"]] = (a, b)   # 直接相连：没有管子元件，但画布上要显示流向
         else:
-            dev.add(tb["id"], "tube", length_m=L, diameter_mm=float(tb.get("diameter_mm", 3.2)))
+            extra = {"delay_factor": float(tb["delay_factor"])} if tb.get("delay_factor") not in (None, "", 1, 1.0) else {}
+            dev.add(tb["id"], "tube", length_m=L, diameter_mm=float(tb.get("diameter_mm", 3.2)), **extra)
             dev.connect(a, tb["id"])
             dev.connect(tb["id"], b)
     return dev
@@ -113,6 +114,32 @@ def _path(f, src: str, dst: str) -> list | None:
     return path
 
 
+AIR_NU = 1.5e-5            # 空气运动黏度 m²/s
+RE_CHECKED = 500           # 雷诺数超过它、或内径 ≥ 4 mm：Wu 2024 实测比纯模型 D 慢约 2 倍（κ ≈ 2.0）
+
+
+def validity_warnings(dev: Device, f) -> list[dict]:
+    """适用范围提醒：对每根有气流的管子检查雷诺数、入口段、是否需要标定管路系数 κ。"""
+    out = []
+    for k, n in dev.nodes.items():
+        q = f.node_flow.get(k, 0.0)
+        if n.type != "tube" or q <= 0:
+            continue
+        d = n.params["diameter_mm"] * 1e-3
+        L = n.params["length_m"]
+        re = 4 * q / (3.141592653589793 * d * AIR_NU)
+        le = 0.05 * re * d
+        kap = float(n.params.get("delay_factor", 1.0))
+        if re > 2000:
+            out.append({"tube": k, "kind": "湍流", "text": f"Re = {re:.0f} > 2000，可能是湍流，模型 D（层流）不适用"})
+        if le > L:
+            out.append({"tube": k, "kind": "入口段", "text": f"入口段约 {le * 100:.0f} cm，比管长 {L * 100:.0f} cm 还长，速度剖面没有充分发展"})
+        if kap == 1.0 and (re > RE_CHECKED or d >= 4e-3):
+            out.append({"tube": k, "kind": "未标定", "text": f"Re = {re:.0f}、内径 {d * 1e3:.1f} mm：同类装置（Wu 2024）实测时延约为模型的 2 倍；"
+                                                         "建议用 PID 实测标定管路系数 κ（参考值 2.0）"})
+    return out
+
+
 def quick_estimate(dev: Device, valve_delay: float = 0.0) -> dict:
     """快速估算；结构有问题时返回 {'error': 说明}。"""
     try:
@@ -151,8 +178,9 @@ def quick_estimate(dev: Device, valve_delay: float = 0.0) -> dict:
                 prefilled = f_pre.node_flow[u] <= 0 and pre_c[sp].get(u, 0.0) > 0.5 * dev.nodes[sp].params["c_init"]
                 if nu.type == "tube" and not prefilled:
                     V = nu.params["length_m"] * 3.141592653589793 * (nu.params["diameter_mm"] * 5e-4) ** 2
-                    mean += V / q
-                    earliest += V / q / 2
+                    kap = float(nu.params.get("delay_factor", 1.0))   # 管路系数 κ
+                    mean += kap * V / q
+                    earliest += kap * V / q / 2
                 elif nu.type == "dead_volume":
                     mean += nu.params["volume_ml"] * 1e-6 / q
             if best is None or mean < best[0]:
@@ -166,4 +194,5 @@ def quick_estimate(dev: Device, valve_delay: float = 0.0) -> dict:
             "c_initial": total(post_sat, k),
             "c_steady": total(post_ss, k),
         }
-    return {"error": None, "tubes": tubes, "outlets": outlets}
+    warnings = validity_warnings(dev, f_post)
+    return {"error": None, "tubes": tubes, "outlets": outlets, "warnings": warnings}
