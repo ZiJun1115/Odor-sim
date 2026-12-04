@@ -1,0 +1,64 @@
+# odor_sim 默认参数
+# 单位约定：流量 L/min，长度 m，内径 mm，时间 ms，体积 mL，扩散系数 m²/s
+# （代码内部统一换算为国际单位制）
+# 标"估计值"的参数没有实测依据，需要用 PID 实测标定（计划第 4 节第 7 项）
+
+flow:
+  total_lpm: 3.0         # 总流量，L/min（汇合点之后各段的流量）
+  const_lpm: 0.5         # 恒定纯空气支路，L/min；气味支路流量 = 总流量 − 恒定支路
+  tau_flow_ms: 20        # 开阀后气味支路流量建立的时间常数，ms（估计值）
+
+valve:
+  delay_ms: 3            # 电磁阀动作延迟，ms
+  jitter_ms: 1           # 动作延迟抖动（标准差），ms（M4 蒙特卡洛使用）
+  open_ms: 1000          # 开阀时长，ms
+
+bottle:
+  topology: 1            # 1 = 阀在瓶子上游（关阀时瓶子静置）；2 = 阀在瓶子下游（瓶子持续被吹扫）
+  head_volume_ml: 20     # 顶空体积，mL（估计值）
+  k_evap_per_s: 0.5      # 蒸发补充系数，1/s（估计值）
+  init_saturation: 1.0   # 开阀前顶空浓度 / 饱和浓度
+
+pre_tube:                # 瓶后管段：瓶（或阀）→ 汇合点，流量 = 气味支路流量
+  length_m: 0.2          # m（估计值）
+  diameter_mm: 3.2       # mm
+
+dead_volume_ml: 0.5      # 汇合点接头死体积，mL（估计值）
+
+tube:                    # 主管路：汇合点 → 鼻导管，流量 = 总流量
+  length_m: 1.0          # m
+  diameter_mm: 3.2       # mm（1/8 英寸）
+
+odorant:
+  preset: pea            # 气味预设（config/odorants.yaml）：menthol_crystal / menthol_solution / peppermint_oil / pea
+  D_m: null              # 扩散系数，m²/s；null = 用预设值（苯乙醇 7.1e-6）
+  temperature_C: 25      # 室温，°C
+
+breathing:
+  period_ms: 4000        # 平均呼吸周期，ms
+  cv: 0.10               # 周期变异系数
+  inhale_frac: 0.40      # 吸气占比（0.5 = 正弦）
+  noise: 0.02            # 传感器噪声（相对吸气峰值）
+  threshold: 0.10        # 检测阈值（相对峰值气流）
+  debounce_ms: 20        # 去抖时间，ms
+  sensor_delay_ms: 20    # 传感器延迟，ms
+
+trigger:
+  strategy: 2            # 1 = 吸气起点开阀；2 = 呼气起点预测；3 = 多周期平均预测
+  n_avg: 3               # 策略 3 平均的周期数
+
+noise:                   # 蒙特卡洛的随机扰动（M4）
+  flow_rel: 0.02         # 流量波动 ±2%（均匀分布）
+  temp_sd_K: 0.5         # 室温波动标准差，K（影响气味饱和浓度）
+
+transport_model: D       # D（主模型）/ A / B（经验模型，自动匹配模型 D）/ C（Taylor–Aris）
+
+model_d:                 # 模型 D 数值设置
+  nr: 96                 # 径向环数（48 时纯对流 t90 误差 1.86%，96 时 0.51%）
+  nx: 800                # 轴向网格数
+  max_shift: 4.0         # 单段示例（M1）：每步最大平移格数
+  delivery_max_shift: 16.0  # 整条气路：每步最大平移格数（与 4 相比差别 ≤ 0.03%，快 4 倍）
+  diff_dt_frac: 0.05     # 时间步上限 = diff_dt_frac × a²/D_m
+  radial_enhancement: 1.0  # Dean 二次流径向混合增强系数，1 = 关闭
+  stop_tol: 1.0e-6       # 出口浓度达到 1 − stop_tol 后提前结束计算
+  t_end_ms: 500          # 单段示例（M1）的仿真时长，ms

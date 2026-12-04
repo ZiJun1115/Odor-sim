@@ -1,0 +1,62 @@
+# 气味预设（计划 2.5 节）
+# 单位：蒸气压 Pa，温度 K，D_m m²/s，摩尔质量 g/mol
+# source：measured（文献实测）/ handbook（手册汇编）/ estimated（公式估算）/ calibrate（待 PID 标定）
+# 参考文献编号见计划"参考文献"一节
+
+menthol_crystal:
+  name: 薄荷醇晶体
+  phase: solid
+  molar_mass: 156.27
+  vapor_pressure:
+    model: clarke_glew
+    theta: 298.15
+    dG: 24590.5
+    dH: 84421.4
+    dCp: -26.436
+    dCp_dT: -0.2897
+    valid_K: [250, 316]
+    source: measured        # [1] Štejfa 2019, Table 12（α 晶体）
+  D_m: {value: 5.8e-6, source: estimated}   # [6] Fuller 公式
+  k_evap: {value: null, source: calibrate}  # 取决于晶体表面积
+
+menthol_solution:
+  name: 薄荷醇溶液
+  phase: liquid
+  molar_mass: 156.27
+  vapor_pressure:
+    model: clarke_glew
+    theta: 298.15
+    dG: 23898.4
+    dH: 72836.6
+    dCp: -134.27
+    dCp_dT: -0.4595
+    valid_K: [303, 422]     # 低于 303 K 为外推（过冷液体）
+    source: measured        # [1] Štejfa 2019, Table 12（液相）
+  solvent: {name: mineral_oil, molar_mass: 350, source: estimated}
+  mass_fraction: 0.01
+  activity_coefficient: {value: 1.0, source: estimated}   # 拉乌尔定律近似
+  D_m: {value: 5.8e-6, source: estimated}
+  k_evap: {value: null, source: calibrate}
+
+peppermint_oil:
+  name: 薄荷精油
+  phase: liquid_mixture
+  equivalent_single_component: true
+  vapor_pressure: {model: none, source: calibrate}
+  D_m: {value: 5.8e-6, source: estimated}   # 按薄荷醇
+  k_evap: {value: null, source: calibrate}
+  note: 组成以批次 GC-MS 为准，见 [7]
+
+pea:
+  name: 苯乙醇
+  phase: liquid
+  molar_mass: 122.16
+  vapor_pressure:
+    model: two_point
+    points_K_Pa: [[293.15, 8.0], [298.15, 11.6]]
+    source: handbook        # [2] Daubert & Danner 1989；[3] ICSC 0936
+  solvent: {name: mineral_oil, molar_mass: 350, source: estimated}
+  mass_fraction: 0.01
+  activity_coefficient: {value: 1.0, source: estimated}
+  D_m: {value: 7.1e-6, source: estimated}
+  k_evap: {value: null, source: calibrate}
